@@ -1,0 +1,23 @@
+# Aurora — zorza polarna: głęboki morski turkus przechodzący w fiolet, miętowy akcent.
+# Wybrana w galerii włącza tło Mica.
+name = "Aurora"
+radius = 10.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+backdrop = "mica"
+surface_opacity = 0.85
+
+[colors]
+bg = "#0f1b21"
+bg_elevated = "#17252d"
+sidebar = "#15142b"
+text = "#e3f3f0"
+text_muted = "#8eaaa9"
+accent = "#5eead4"
+accent_text = "#05271f"
+border = "#243840"
+selection = "#123c3b"
+hover = "#18292f"
+danger = "#ff7a8a"

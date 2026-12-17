@@ -1,0 +1,20 @@
+# Sakura — jasna, różowo-biała jak kwiat wiśni, z wiśniowym akcentem.
+name = "Sakura"
+radius = 10.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#fff7f9"
+bg_elevated = "#ffffff"
+sidebar = "#fae6ed"
+text = "#2b1c22"
+text_muted = "#7a5865"
+accent = "#c2185b"
+accent_text = "#ffffff"
+border = "#f0d5df"
+selection = "#f7d3e0"
+hover = "#fbedf2"
+danger = "#b3261e"

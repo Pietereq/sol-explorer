@@ -2,6 +2,7 @@
 //! Eksplorator — lekki, szybki eksplorator plików.
 
 mod actions;
+mod anim;
 mod assets;
 mod titlebar;
 mod dnd;

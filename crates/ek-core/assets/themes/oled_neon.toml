@@ -1,0 +1,22 @@
+# OLED Neon — czysta czerń (piksele OLED gasną), ostre neonowe akcenty: cyjan i magenta.
+# Najlepiej z tłem okna „Pełne”.
+name = "OLED Neon"
+radius = 6.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+backdrop = "solid"
+
+[colors]
+bg = "#000000"
+bg_elevated = "#0b0b10"
+sidebar = "#000000"
+text = "#eef6ff"
+text_muted = "#8a93a8"
+accent = "#00e5ff"
+accent_text = "#00161a"
+border = "#1d2029"
+selection = "#06303a"
+hover = "#101219"
+danger = "#ff4fa3"

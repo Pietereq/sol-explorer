@@ -7,6 +7,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use super::appearance::Backdrop;
+
 /// A color packed as `0xRRGGBBAA` (same layout as GPUI's `rgba(u32)`).
 /// In TOML it is written as `"#rrggbb"` or `"#rrggbbaa"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -163,6 +165,18 @@ pub struct Theme {
     /// Color laid over the background (image or `bg`); alpha controls strength.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_tint: Option<Rgba>,
+    /// Window backdrop this theme is designed for; applied when the theme is picked in the gallery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<Backdrop>,
+    /// Suggested surface opacity (0.4–1.0) to go with `backdrop`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface_opacity: Option<f32>,
+    /// Liquid-Glass look: light rim highlight on cards, menus and buttons, softer shadows.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub glass: bool,
+    /// UI font weight (100–900); `None` = the font's regular weight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_weight: Option<u16>,
 }
 
 impl Default for Theme {
@@ -177,6 +191,10 @@ impl Default for Theme {
             row_height: 28.0,
             background_image: None,
             background_tint: None,
+            backdrop: None,
+            surface_opacity: None,
+            glass: false,
+            font_weight: None,
         }
     }
 }
@@ -202,6 +220,8 @@ impl Theme {
         if self.font_family.trim().is_empty() {
             self.font_family = d.font_family;
         }
+        self.surface_opacity = self.surface_opacity.filter(|v| v.is_finite()).map(|v| v.clamp(0.4, 1.0));
+        self.font_weight = self.font_weight.map(|w| w.clamp(100, 900));
     }
 }
 
@@ -217,7 +237,7 @@ pub const DEFAULT_THEME: &str = "Noc";
 
 /// Bundled themes as `(file name, TOML source)`, in display order. Noc is the default.
 /// Order: Noc, Dzień, Grafit, then the other dark themes, then the other light ones.
-pub const BUNDLED: [(&str, &str); 15] = [
+pub const BUNDLED: [(&str, &str); 23] = [
     ("noc.toml", include_str!("../../assets/themes/noc.toml")),
     ("dzien.toml", include_str!("../../assets/themes/dzien.toml")),
     ("grafit.toml", include_str!("../../assets/themes/grafit.toml")),
@@ -228,11 +248,19 @@ pub const BUNDLED: [(&str, &str); 15] = [
     ("kawa.toml", include_str!("../../assets/themes/kawa.toml")),
     ("glebia.toml", include_str!("../../assets/themes/glebia.toml")),
     ("kontrast.toml", include_str!("../../assets/themes/kontrast.toml")),
+    ("szklo_noca.toml", include_str!("../../assets/themes/szklo_noca.toml")),
+    ("oled_neon.toml", include_str!("../../assets/themes/oled_neon.toml")),
+    ("oled_grafit.toml", include_str!("../../assets/themes/oled_grafit.toml")),
+    ("aurora.toml", include_str!("../../assets/themes/aurora.toml")),
+    ("polnoc.toml", include_str!("../../assets/themes/polnoc.toml")),
     ("brzoskwinia.toml", include_str!("../../assets/themes/brzoskwinia.toml")),
     ("papier.toml", include_str!("../../assets/themes/papier.toml")),
     ("mgla.toml", include_str!("../../assets/themes/mgla.toml")),
     ("szalwia.toml", include_str!("../../assets/themes/szalwia.toml")),
     ("lawenda.toml", include_str!("../../assets/themes/lawenda.toml")),
+    ("szklo.toml", include_str!("../../assets/themes/szklo.toml")),
+    ("sakura.toml", include_str!("../../assets/themes/sakura.toml")),
+    ("pustynia.toml", include_str!("../../assets/themes/pustynia.toml")),
 ];
 
 /// Parses a theme file; `fallback_name` (usually the file stem) is used when `name` is absent.
@@ -299,11 +327,19 @@ mod tests {
                 "Kawa",
                 "Głębia",
                 "Kontrast",
+                "Szkło nocą",
+                "OLED Neon",
+                "OLED Grafit",
+                "Aurora",
+                "Północ",
                 "Brzoskwinia",
                 "Papier",
                 "Mgła",
                 "Szałwia",
                 "Lawenda",
+                "Szkło",
+                "Sakura",
+                "Pustynia",
             ]
         );
         // Each bundled file parses on its own, strictly (no field silently defaulted).
@@ -372,14 +408,18 @@ mod tests {
     #[test]
     fn bundled_theme_names_unique_and_kinds() {
         let themes = bundled_themes();
-        assert_eq!(themes.len(), 15);
+        assert_eq!(themes.len(), 23);
         let names: std::collections::HashSet<&str> =
             themes.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names.len(), 15, "duplicate theme names");
+        assert_eq!(names.len(), 23, "duplicate theme names");
         let dark = [
             "Noc", "Grafit", "Atrament", "Fiord", "Las", "Śliwka", "Kawa", "Głębia", "Kontrast",
+            "Szkło nocą", "OLED Neon", "OLED Grafit", "Aurora", "Północ",
         ];
-        let light = ["Dzień", "Brzoskwinia", "Papier", "Mgła", "Szałwia", "Lawenda"];
+        let light = [
+            "Dzień", "Brzoskwinia", "Papier", "Mgła", "Szałwia", "Lawenda", "Szkło", "Sakura",
+            "Pustynia",
+        ];
         for n in dark {
             let t = themes.iter().find(|t| t.name == n).unwrap_or_else(|| panic!("{n} missing"));
             assert!(t.is_dark(), "{n} should be dark");
@@ -391,10 +431,71 @@ mod tests {
         // File names are ASCII lowercase.
         for (file, _) in BUNDLED {
             assert!(
-                file.bytes().all(|b| b.is_ascii_lowercase() || b == b'.'),
+                file.bytes().all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'_'),
                 "{file}"
             );
         }
+    }
+
+    fn bundled(name: &str) -> Theme {
+        bundled_themes().into_iter().find(|t| t.name == name).unwrap_or_else(|| panic!("{name} missing"))
+    }
+
+    #[test]
+    fn glass_themes_suggest_blur_and_round_corners() {
+        for n in ["Szkło", "Szkło nocą"] {
+            let t = bundled(n);
+            assert!(t.glass, "{n} should be glass");
+            assert_eq!(t.backdrop, Some(Backdrop::Blur), "{n}");
+            let o = t.surface_opacity.expect("glass theme suggests an opacity");
+            assert!((0.4..=1.0).contains(&o), "{n}: {o}");
+            assert!(t.radius >= 12.0, "{n}: radius {}", t.radius);
+        }
+        assert!(!bundled("Szkło").is_dark());
+        assert!(bundled("Szkło nocą").is_dark());
+        // The classic themes stay as they were.
+        let noc = bundled("Noc");
+        assert!(!noc.glass && noc.backdrop.is_none() && noc.surface_opacity.is_none());
+        assert_eq!(bundled("Aurora").backdrop, Some(Backdrop::Mica));
+    }
+
+    #[test]
+    fn oled_themes_are_pure_black() {
+        for n in ["OLED Neon", "OLED Grafit"] {
+            let t = bundled(n);
+            assert_eq!(t.colors.bg, Rgba(0x000000ff), "{n} bg");
+            assert_eq!(t.colors.sidebar, Rgba(0x000000ff), "{n} sidebar");
+            assert!(!t.glass);
+            assert!(t.backdrop.is_none() || t.backdrop == Some(Backdrop::Solid), "{n}: OLED needs an opaque window");
+        }
+    }
+
+    #[test]
+    fn old_theme_files_load_without_new_fields() {
+        let src = "name = \"Stary\"\nradius = 4.0\n[colors]\nbg = \"#101010\"\n";
+        let t = parse_theme(src, "stary").unwrap();
+        assert_eq!(t.name, "Stary");
+        assert_eq!((t.backdrop, t.surface_opacity, t.glass, t.font_weight), (None, None, false, None));
+        // Writing it back does not add the new keys.
+        let out = toml::to_string(&t).unwrap();
+        for key in ["backdrop", "surface_opacity", "glass", "font_weight"] {
+            assert!(!out.contains(key), "{key} written for a theme without it:\n{out}");
+        }
+    }
+
+    #[test]
+    fn new_theme_fields_parse_and_clamp() {
+        let src = "backdrop = \"mica_alt\"\nsurface_opacity = 3.0\nglass = true\nfont_weight = 2000\n";
+        let t = parse_theme(src, "x").unwrap();
+        assert_eq!(t.backdrop, Some(Backdrop::MicaAlt));
+        assert_eq!(t.surface_opacity, Some(1.0));
+        assert!(t.glass);
+        assert_eq!(t.font_weight, Some(900));
+        let t = parse_theme("surface_opacity = nan\n", "x").unwrap();
+        assert_eq!(t.surface_opacity, None);
+        // round-trip keeps them
+        let back = parse_theme(&toml::to_string(&t).unwrap(), "x").unwrap();
+        assert_eq!(back, t);
     }
 
     #[test]

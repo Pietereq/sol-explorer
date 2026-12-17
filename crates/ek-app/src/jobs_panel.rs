@@ -1,5 +1,6 @@
 //! Overlays: job progress, warnings, confirmation dialog, context menu, status bar, tooltips.
-use crate::theme::tokens;
+use crate::anim;
+use crate::theme::{Elevation, Raised, tokens};
 use crate::workspace::{Workspace, elements};
 use ek_core::format_size;
 use gpui::{
@@ -18,7 +19,7 @@ impl Render for Tip {
             .rounded(t.radius)
             .bg(t.bg_elevated)
             .border_1()
-            .border_color(t.border)
+            .border_color(t.highlight)
             .text_color(t.text)
             .text_size(t.font_size * 0.9)
             .child(self.0.clone())
@@ -63,10 +64,10 @@ impl Workspace {
             return None;
         }
         let t = tokens(cx).clone();
-        Some(
-            div()
+        let bottom = t.row_height + t.spacing;
+        let panel = div()
                 .absolute()
-                .bottom(t.row_height + t.spacing)
+                .bottom(bottom)
                 .right(t.spacing * 2.)
                 .w(px(320.))
                 .flex()
@@ -90,8 +91,7 @@ impl Workspace {
                         .rounded(t.radius)
                         .bg(t.bg_elevated)
                         .border_1()
-                        .border_color(t.border)
-                        .shadow_md()
+                        .raised(&t, Elevation::Mid)
                         .flex()
                         .flex_col()
                         .gap(t.sp_half())
@@ -118,18 +118,21 @@ impl Workspace {
                             div().h_full().w(relative(frac)).rounded_full().bg(if j.error.is_some() { t.danger } else { t.accent }),
                         ))
                         .child(div().text_size(t.font_size * 0.85).text_color(t.text_muted).truncate().child(detail))
-                }))
-                .into_any_element(),
-        )
+                }));
+        // Slides up from the bottom edge when the first job appears.
+        Some(anim::enter(panel, anim::id("jobs-panel", 0), &t, anim::PANEL, move |d, v| {
+            d.bottom(bottom - px(anim::remaining(v, 24.))).opacity(anim::fade(v, 0.))
+        }))
     }
 
     pub fn render_warnings(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let w = self.warnings.last()?.clone();
         let t = tokens(cx).clone();
-        Some(
-            div()
+        let top = t.row_height * 2.;
+        let toast_key = anim::key((self.warnings.len(), &w));
+        let toast = div()
                 .absolute()
-                .top(t.row_height * 2.)
+                .top(top)
                 .left(relative(0.3))
                 .right(relative(0.3))
                 .p(t.spacing)
@@ -137,7 +140,8 @@ impl Workspace {
                 .bg(t.bg_elevated)
                 .border_1()
                 .border_color(t.danger)
-                .shadow_lg()
+                .when(t.glass, |d| d.shadow(t.glass_shadows(Elevation::Mid)))
+                .when(!t.glass, |d| d.shadow_lg())
                 .flex()
                 .gap(t.spacing)
                 .child(div().flex_1().child(w))
@@ -152,14 +156,17 @@ impl Workspace {
                             ws.warnings.pop();
                             cx.notify()
                         })),
-                )
-                .into_any_element(),
-        )
+                );
+        // Each new warning slides down from above.
+        Some(anim::enter(toast, anim::id("warn-toast", toast_key), &t, anim::TOAST, move |d, v| {
+            d.top(top - px(anim::remaining(v, 16.))).opacity(anim::fade(v, 0.))
+        }))
     }
 
     pub fn render_confirm(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let c = self.confirm.as_ref()?;
         let t = tokens(cx).clone();
+        let confirm_key = anim::key(&c.text);
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div()
                 .id(id)
@@ -169,25 +176,16 @@ impl Workspace {
                 .cursor_pointer()
                 .when(primary, |d| d.bg(t.danger).text_color(t.accent_text))
                 .when(!primary, |d| d.bg(t.hover))
+                .when(t.glass, |d| d.border_1().border_color(t.highlight))
                 .child(label)
         };
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .bg(gpui::black().opacity(0.35))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
+        let dialog = div()
                         .w(px(380.))
                         .p(t.spacing * 2.)
                         .rounded(t.radius * 1.5)
                         .bg(t.bg_elevated)
                         .border_1()
-                        .border_color(t.border)
-                        .shadow_lg()
+                        .raised(&t, Elevation::High)
                         .flex()
                         .flex_col()
                         .gap(t.spacing * 2.)
@@ -202,10 +200,22 @@ impl Workspace {
                                     cx.notify()
                                 })))
                                 .child(button("confirm-yes", "Usuń", true).on_click(cx.listener(|ws, _, _, cx| ws.confirm_yes(cx)))),
-                        ),
-                )
-                .into_any_element(),
-        )
+                        );
+        // Dialog: drops in a few px and fades; the dimmed backdrop fades with it.
+        let dialog = anim::enter(dialog, anim::id("confirm-dialog", confirm_key), &t, anim::DIALOG, |d, v| {
+            d.mt(px(-anim::remaining(v, 10.))).opacity(anim::fade(v, 0.2))
+        });
+        let scrim = div()
+            .absolute()
+            .inset_0()
+            .bg(gpui::black().opacity(0.35))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(dialog);
+        Some(anim::enter(scrim, anim::id("confirm-scrim", confirm_key), &t, anim::DIALOG, |d, v| {
+            d.bg(gpui::black().opacity(0.35 * v))
+        }))
     }
 
     pub fn render_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -228,6 +238,7 @@ impl Workspace {
                 .hover(|s| s.bg(t.hover))
                 .child(label)
         };
+        let menu_key = anim::key((f32::from(pos.x).to_bits(), f32::from(pos.y).to_bits(), has_sel));
         let sep = || div().my(px(3.)).h(px(1.)).bg(t.border);
         let mut col = div()
             .id("ctx-menu")
@@ -236,8 +247,7 @@ impl Workspace {
             .rounded(t.radius)
             .bg(t.bg_elevated)
             .border_1()
-            .border_color(t.border)
-            .shadow_lg()
+            .raised(&t, Elevation::High)
             .flex()
             .flex_col()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
@@ -319,6 +329,10 @@ impl Workspace {
                 }
                 cx.notify()
             })));
+        // Fade + short drop from the cursor (GPUI can't scale a div; the slide reads as "opening").
+        let col = anim::enter(col, anim::id("ctx-menu-anim", menu_key), &t, anim::MENU, |d, v| {
+            d.mt(px(-anim::remaining(v, 6.))).opacity(anim::fade(v, 0.))
+        });
         Some(deferred(anchored().position(pos).snap_to_window_with_margin(px(8.)).child(col)).with_priority(1).into_any_element())
     }
 }

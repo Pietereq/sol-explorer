@@ -1,6 +1,6 @@
 //! Own title bar (Arke-style): navigation on the left, search in the middle, window buttons right.
 use crate::assets::icon;
-use crate::theme::{Tokens, tokens};
+use crate::theme::{Elevation, Tokens, tokens};
 use crate::workspace::Workspace;
 use gpui::{
     AnyElement, Context, Hsla, Window, WindowControlArea, div, prelude::*, px, rgb,
@@ -91,7 +91,8 @@ impl Workspace {
                     .rounded(t.radius)
                     .bg(t.bg_elevated)
                     .border_1()
-                    .border_color(if filter_empty { t.border } else { t.accent })
+                    .border_color(if filter_empty { t.highlight } else { t.accent })
+                    .when(t.glass, |d| d.shadow(t.glass_shadows(Elevation::Low)))
                     .child(icon("search", px(14.), t.text_muted))
                     .child(div().flex_1().child(self.filter_input.clone()))
                     .when(filter_empty, |d| {

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub use appearance::{
-    accent_choice, base_theme_name, effective_theme, mode_choice, opacity_percent, pick_theme, set_base_theme,
+    accent_choice, base_theme_name, effective_theme, glass_highlight, mode_choice, opacity_percent, pick_gallery_theme, pick_theme, set_base_theme,
     set_mode_choice, step_opacity, theme_is_picked, AccentChoice, Appearance, Backdrop, ContentStyle, FavoritesStyle,
     Mode, ModeChoice, TitleBar, ACCENTS,
 };

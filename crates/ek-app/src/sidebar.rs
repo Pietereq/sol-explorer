@@ -2,7 +2,7 @@
 //! from the layout; settings button pinned at the bottom.
 use crate::assets::icon;
 use crate::platform;
-use crate::theme::{Tokens, tokens};
+use crate::theme::{Raised, Tokens, tokens};
 use crate::workspace::Workspace;
 use ek_core::format_size;
 use ek_core::settings::{FavoritesStyle, SidebarSection};
@@ -123,7 +123,7 @@ impl Workspace {
                     .gap(t.spacing)
                     .rounded(t.radius)
                     .cursor_pointer()
-                    .when(is_active, |d| d.bg(t.bg_elevated).border_1().border_color(t.border).shadow_sm())
+                    .when(is_active, |d| d.bg(t.bg_elevated).border_1().raised(t, crate::theme::Elevation::Low))
                     .when(!is_active, |d| d.hover(|s| s.bg(t.hover)))
                     .child(icon(ic, px(15.), color))
                     .child(div().flex_1().truncate().child(name))

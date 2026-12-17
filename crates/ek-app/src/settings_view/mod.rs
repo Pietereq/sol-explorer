@@ -315,7 +315,13 @@ impl Render for SettingsPage {
                     .overflow_y_scroll()
                     .px(t.spacing * 3.)
                     .py(t.spacing * 2.)
-                    .child(div().max_w(px(760.)).flex().flex_col().gap(t.spacing).child(body)),
+                    .child({
+                        // Opening the page or switching sections: content slides up a little and fades in.
+                        let content = div().max_w(px(760.)).flex().flex_col().gap(t.spacing).child(body);
+                        crate::anim::enter(content, crate::anim::id("settings-section", self.section as u64), &t, crate::anim::PAGE, |d, v| {
+                            d.mt(px(crate::anim::remaining(v, 12.))).opacity(crate::anim::fade(v, 0.))
+                        })
+                    }),
             )
             .into_any_element()
     }
@@ -359,7 +365,7 @@ fn button(id: impl Into<SharedString>, label: impl Into<SharedString>, t: &Token
         .justify_center()
         .rounded(t.radius)
         .border_1()
-        .border_color(t.border)
+        .border_color(t.highlight)
         .bg(t.bg_elevated)
         .cursor_pointer()
         .hover(|h| h.bg(t.hover))
