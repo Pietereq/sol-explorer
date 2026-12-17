@@ -12,6 +12,7 @@ pub mod nav;
 pub mod settings;
 pub mod sizes;
 pub mod sort;
+pub mod view;
 
 pub use cancel::CancelToken;
 pub use entry::{Entry, EntryKind};
@@ -23,3 +24,4 @@ pub use names::{unique_name, validate_name, NameError};
 pub use nav::{parent, History, RecentList, Selection, Tab, Tabs};
 pub use sizes::{DriveKind, Priority, SizeEngine, SizePolicy, SizeState};
 pub use sort::{natural_cmp, sort_entries, SortKey, SortSpec};
+pub use view::visible_indices;

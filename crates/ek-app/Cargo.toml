@@ -1,0 +1,19 @@
+[package]
+name = "ek-app"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[[bin]]
+name = "eksplorator"
+path = "src/main.rs"
+
+[dependencies]
+ek-core = { path = "../ek-core" }
+ek-shell = { path = "../ek-shell" }
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+unicode-segmentation = "1"
+futures = "0.3"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+anyhow = "1"
