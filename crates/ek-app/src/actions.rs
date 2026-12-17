@@ -15,6 +15,9 @@ actions!(
     ]
 );
 
+// View zoom (Ctrl+=/−/0, like Explorer) and left/right in wrapped views; fixed keys.
+actions!(ek, [ZoomIn, ZoomOut, ZoomReset, MoveLeft, MoveRight]);
+
 pub const CONTEXT: &str = "Workspace";
 pub const LIST_CONTEXT: &str = "FileList";
 
@@ -60,6 +63,16 @@ pub fn bind(keymap: &Keymap, cx: &mut App) {
         KeyBinding::new("end", Last, l),
         KeyBinding::new("enter", OpenSelected, l),
         KeyBinding::new("escape", ClearSelection, l),
+        KeyBinding::new("left", MoveLeft, l),
+        KeyBinding::new("right", MoveRight, l),
+    ]);
+    let w = Some(CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-=", ZoomIn, w),
+        KeyBinding::new("ctrl-+", ZoomIn, w),
+        KeyBinding::new("ctrl-shift-=", ZoomIn, w),
+        KeyBinding::new("ctrl--", ZoomOut, w),
+        KeyBinding::new("ctrl-0", ZoomReset, w),
     ]);
     let ctx = KeyBindingContextPredicate::parse(CONTEXT).ok().map(Rc::new);
     let mut bindings = Vec::new();

@@ -18,6 +18,7 @@ mod settings_view;
 mod sidebar;
 mod text_input;
 mod theme;
+mod views;
 mod workspace;
 
 use ek_core::settings::TitleBar;

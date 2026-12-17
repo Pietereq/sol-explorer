@@ -13,7 +13,7 @@ use ek_core::{
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels, Point, ScrollStrategy,
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels, Point,
     Subscription, Task, Window, div, prelude::*,
 };
 use std::collections::HashMap;
@@ -103,6 +103,8 @@ pub struct Workspace {
     /// User themes edited on the settings page and not yet written.
     pub dirty_themes: Vec<String>,
     type_buffer: (String, Instant),
+    /// View levels, grouping, zoom (see `views.rs`).
+    pub vs: crate::views::ViewState,
     _subs: Vec<Subscription>,
     _bg: Vec<Task<()>>,
 }
@@ -167,6 +169,7 @@ impl Workspace {
             settings_dirty: false,
             dirty_themes: Vec::new(),
             type_buffer: (String::new(), Instant::now()),
+            vs: Default::default(),
             _subs: subs,
             _bg: Vec::new(),
         };
@@ -240,7 +243,7 @@ impl Workspace {
         let Some(ix) = view.position_of(p) else { return };
         let Some(e) = view.entry(ix) else { return };
         let path = e.path.clone();
-        view.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        view.scroll.scroll_to_item(ix, gpui::ScrollStrategy::Nearest);
         if let Some(tab) = self.tabs.tabs.iter_mut().find(|t| t.id == tab_id) {
             tab.selection.select_only(path);
         }
@@ -274,6 +277,7 @@ impl Workspace {
         if tab_id == self.active_id() {
             self.sizes.cancel_all();
         }
+        self.restore_view(tab_id, &dir);
         let mut view = FolderView::new(dir.clone());
         if view.is_this_pc() {
             view.all = drive_entries(&self.drives);
@@ -409,6 +413,7 @@ impl Workspace {
             let v = self.views.get_mut(&tab_id).expect("view");
             let start = v.visible.len();
             v.visible.extend(start..v.all.len());
+            v.rev += 1;
             cx.notify();
         }
         if done {
@@ -439,7 +444,7 @@ impl Workspace {
                 let entries: Vec<Entry> = view.visible.iter().map(|&i| view.all[i].clone()).collect();
                 t.selection.retain_existing(&entries);
             }
-            cx.notify();
+            self.regroup(tab_id, cx);
             return;
         }
         let all = view.all.clone();
@@ -451,7 +456,7 @@ impl Workspace {
                 if let Some(v) = ws.views.get_mut(&tab_id) {
                     v.visible = order;
                 }
-                cx.notify();
+                ws.regroup(tab_id, cx);
             });
         }));
     }
@@ -516,7 +521,7 @@ impl Workspace {
     }
 
     pub fn click_entry(&mut self, path: Arc<Path>, ctrl: bool, shift: bool, cx: &mut Context<Self>) {
-        let entries = if shift { self.active_view().map(|v| v.visible_entries()) } else { None };
+        let entries = if shift { self.active_view().map(|v| v.display_entries()) } else { None };
         let sel = &mut self.tabs.active_tab_mut().selection;
         if ctrl {
             sel.toggle(path);
@@ -539,7 +544,9 @@ impl Workspace {
 
     fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
         let Some(view) = self.active_view() else { return };
-        if view.visible.is_empty() {
+        // Display order: groups reorder entries and collapsed groups hide them.
+        let order = view.display_positions();
+        if order.is_empty() {
             return;
         }
         let sel = &self.tabs.active_tab().selection;
@@ -547,13 +554,16 @@ impl Workspace {
             .paths()
             .last()
             .and_then(|p| view.position_of(p))
+            .and_then(|pos| order.iter().position(|&o| o == pos))
             .map(|i| i as isize)
             .unwrap_or(-1);
-        let n = view.visible.len() as isize;
-        let next = if cur < 0 && delta > 0 { 0 } else { (cur + delta).clamp(0, n - 1) } as usize;
-        let Some(e) = view.entry(next) else { return };
+        let n = order.len() as isize;
+        // Nothing selected yet: End goes to the last entry, any other step to the first.
+        let next = if cur < 0 { if delta >= n { n - 1 } else { 0 } } else { (cur + delta).clamp(0, n - 1) } as usize;
+        let pos = order[next];
+        let Some(e) = view.entry(pos) else { return };
         let path = e.path.clone();
-        view.scroll.scroll_to_item(next, ScrollStrategy::Nearest);
+        self.scroll_to_pos(pos);
         self.click_entry(path, false, extend, cx);
     }
 
@@ -732,19 +742,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Switch the active tab's view (zoom ladder level).
-    pub fn set_view(&mut self, v: ek_core::ViewLevel, cx: &mut Context<Self>) {
-        self.tabs.active_tab_mut().view = v;
-        cx.notify();
-    }
-
-    /// Group the active tab's entries.
-    pub fn set_group(&mut self, g: ek_core::GroupBy, cx: &mut Context<Self>) {
-        self.tabs.active_tab_mut().group = g;
-        let id = self.active_id();
-        self.recompute(id, cx);
-    }
-
     /// Create an empty "Nowy dokument tekstowy.txt" off the UI thread, then rename it inline.
     pub fn new_text_file(&mut self, cx: &mut Context<Self>) {
         let dir = self.current_dir();
@@ -789,7 +786,7 @@ impl Workspace {
         let name = e.name.to_string();
         let stem_end = if e.is_dir() { name.len() } else { name.rfind('.').filter(|&i| i > 0).unwrap_or(name.len()) };
         let path = e.path.clone();
-        view.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        self.scroll_to_pos(ix);
         self.tabs.active_tab_mut().selection.select_only(path.clone());
         self.renaming = Some(path);
         self.rename_error = None;
@@ -917,10 +914,10 @@ impl Workspace {
         self.type_buffer.1 = Instant::now();
         let needle = self.type_buffer.0.clone();
         let Some(view) = self.active_view() else { return false };
-        let hit = (0..view.visible.len()).find(|&i| view.entry(i).is_some_and(|e| e.name.to_lowercase().starts_with(&needle)));
+        let hit = view.display_positions().into_iter().find(|&i| view.entry(i).is_some_and(|e| e.name.to_lowercase().starts_with(&needle)));
         if let Some(i) = hit {
             let p = view.entry(i).map(|e| e.path.clone());
-            view.scroll.scroll_to_item(i, ScrollStrategy::Nearest);
+            self.scroll_to_pos(i);
             if let Some(p) = p {
                 self.click_entry(p, false, false, cx);
             }
@@ -1059,12 +1056,25 @@ impl Workspace {
                 ws.compute_sizes_now(paths);
                 cx.notify()
             }))
-            .on_action(cx.listener(|ws, _: &MoveUp, _, cx| ws.move_cursor(-1, false, cx)))
-            .on_action(cx.listener(|ws, _: &MoveDown, _, cx| ws.move_cursor(1, false, cx)))
-            .on_action(cx.listener(|ws, _: &ExtendUp, _, cx| ws.move_cursor(-1, true, cx)))
-            .on_action(cx.listener(|ws, _: &ExtendDown, _, cx| ws.move_cursor(1, true, cx)))
-            .on_action(cx.listener(|ws, _: &PageUp, _, cx| ws.move_cursor(-20, false, cx)))
-            .on_action(cx.listener(|ws, _: &PageDown, _, cx| ws.move_cursor(20, false, cx)))
+            .on_action(cx.listener(|ws, _: &MoveUp, _, cx| ws.move_cursor(-ws.line_step(), false, cx)))
+            .on_action(cx.listener(|ws, _: &MoveDown, _, cx| ws.move_cursor(ws.line_step(), false, cx)))
+            .on_action(cx.listener(|ws, _: &ExtendUp, _, cx| ws.move_cursor(-ws.line_step(), true, cx)))
+            .on_action(cx.listener(|ws, _: &ExtendDown, _, cx| ws.move_cursor(ws.line_step(), true, cx)))
+            .on_action(cx.listener(|ws, _: &PageUp, _, cx| ws.move_cursor(-20 * ws.line_step(), false, cx)))
+            .on_action(cx.listener(|ws, _: &PageDown, _, cx| ws.move_cursor(20 * ws.line_step(), false, cx)))
+            .on_action(cx.listener(|ws, _: &MoveLeft, _, cx| {
+                if ws.line_step() > 1 || ws.view_level() != ek_core::ViewLevel::Details {
+                    ws.move_cursor(-1, false, cx)
+                }
+            }))
+            .on_action(cx.listener(|ws, _: &MoveRight, _, cx| {
+                if ws.line_step() > 1 || ws.view_level() != ek_core::ViewLevel::Details {
+                    ws.move_cursor(1, false, cx)
+                }
+            }))
+            .on_action(cx.listener(|ws, _: &ZoomIn, _, cx| ws.zoom(1, cx)))
+            .on_action(cx.listener(|ws, _: &ZoomOut, _, cx| ws.zoom(-1, cx)))
+            .on_action(cx.listener(|ws, _: &ZoomReset, _, cx| ws.set_view(ek_core::ViewLevel::Details, cx)))
             .on_action(cx.listener(|ws, _: &First, _, cx| ws.move_cursor(-1_000_000, false, cx)))
             .on_action(cx.listener(|ws, _: &Last, _, cx| ws.move_cursor(1_000_000, false, cx)))
             .on_action(cx.listener(|ws, _: &OpenSelected, _, cx| {

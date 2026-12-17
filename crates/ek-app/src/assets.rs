@@ -111,6 +111,7 @@ mod tests {
             include_str!("commandbar.rs"),
             include_str!("settings_view/look.rs"),
             include_str!("settings_view/appearance.rs"),
+            include_str!("views.rs"),
         ]
         .join("\n");
         // icon("name", ...) call sites

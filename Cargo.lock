@@ -1172,6 +1172,7 @@ name = "ek-shell"
 version = "0.1.0"
 dependencies = [
  "ek-core",
+ "image",
  "tempfile",
  "windows 0.101.0",
  "windows-core 0.101.0",

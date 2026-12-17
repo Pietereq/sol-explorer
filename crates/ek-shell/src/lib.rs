@@ -10,7 +10,8 @@
 //! Threading: functions marked "UI thread" must run on the window's thread,
 //! which must have called `OleInitialize` (GPUI's Windows platform does).
 //! Functions that can touch the disk or network (`drives`, `drive_kind`,
-//! `icon_for` on a cache miss, `open`) belong on a background thread.
+//! `icon_for` on a cache miss, `open`) belong on a background thread; icons and
+//! thumbnails go to `run_on_image_thread` (COM STA workers on Windows).
 
 mod util;
 
@@ -23,7 +24,9 @@ pub mod fileop;
 pub mod icons;
 pub mod instance;
 pub mod open;
+pub mod pool;
 pub mod shortcuts;
+pub mod thumbnail;
 pub mod watch;
 
 pub use clipboard::{clipboard_get_files, clipboard_set_files};
@@ -32,8 +35,10 @@ pub use dragdrop::{default_drop_effect, register_drop_target, start_drag, DragKe
 pub use drives::{drive_kind, drives, system_drive, Drive};
 pub use fileop::ShellBackend;
 pub use default_app::{integration_status, set_open_folders, set_win_e, IntegrationStatus};
-pub use icons::{icon_for, IconImage};
+pub use icons::{icon_for, icon_is_per_file, IconImage};
+pub use pool::run_on_image_thread;
 pub use shortcuts::{create_shortcut, ShortcutPlace};
+pub use thumbnail::{has_thumbnail, thumbnail_for};
 pub use open::{open, reveal_properties, try_open, try_reveal_properties};
 pub use watch::watch;
 

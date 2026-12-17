@@ -55,6 +55,18 @@ impl ViewLevel {
         self.grid_icon_px().is_some()
     }
 
+    /// Cell size (width, height) in logical pixels of a wrapped level for rows `row_h` tall;
+    /// `None` for Details (a table, not a wrapped grid).
+    pub fn cell_size(self, row_h: f32) -> Option<(f32, f32)> {
+        match self {
+            ViewLevel::Details => None,
+            ViewLevel::List => Some((240.0, row_h)),
+            ViewLevel::Tiles => Some((272.0, 64.0_f32.max(row_h * 2.0))),
+            // icon + room for two lines of name under it
+            _ => self.grid_icon_px().map(|i| (i + 44.0, i + 56.0)),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             ViewLevel::Details => "Szczegóły",
@@ -113,5 +125,19 @@ mod tests {
         assert!(m < l && l < x);
         assert!(!ViewLevel::Tiles.thumbnails());
         assert!(ViewLevel::MediumIcons.thumbnails());
+    }
+
+    #[test]
+    fn cells_grow_along_the_ladder() {
+        assert_eq!(ViewLevel::Details.cell_size(24.0), None);
+        assert_eq!(ViewLevel::List.cell_size(24.0).unwrap().1, 24.0, "list cells are one row tall");
+        let sizes: Vec<(f32, f32)> = ViewLevel::ALL[3..].iter().map(|v| v.cell_size(24.0).unwrap()).collect();
+        assert!(sizes.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1));
+        for v in &ViewLevel::ALL[3..] {
+            let (w, h) = v.cell_size(24.0).unwrap();
+            let icon = v.grid_icon_px().unwrap();
+            assert!(w > icon && h > icon + 30.0, "{v:?} leaves room for the name");
+        }
+        assert!(ViewLevel::Tiles.cell_size(24.0).unwrap().1 >= 64.0, "48 px icon + padding");
     }
 }

@@ -33,5 +33,9 @@ windows = { version = "0.101", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Thumbnails outside Windows (dev builds): decode common image formats ourselves.
+[target.'cfg(not(windows))'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
+
 [dev-dependencies]
 tempfile = "3"

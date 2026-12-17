@@ -1,6 +1,6 @@
 //! Per-tab folder state: entries, visible order, loading.
-use ek_core::{CancelToken, Entry, EntryKind};
-use gpui::{Task, UniformListScrollHandle};
+use ek_core::{CancelToken, Entry, EntryKind, Line, Row, ViewLevel};
+use gpui::{ListAlignment, ListState, Task, UniformListScrollHandle, px};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,6 +17,16 @@ pub struct FolderView {
     pub scroll: UniformListScrollHandle,
     pub _task: Option<Task<()>>,
     pub sort_task: Option<Task<()>>,
+    /// Group headers + items (positions in `visible`) when the tab groups; `None` otherwise.
+    pub rows: Option<Arc<Vec<Row>>>,
+    /// Bumped whenever `visible` or `rows` change (wrapped views re-flow on it).
+    pub rev: u64,
+    /// Scroll state of the wrapped views (list, tiles, icons), whose lines vary in height.
+    pub list: ListState,
+    /// What `list` was last laid out for: (rev, columns, level), and the lines of grouped rows.
+    pub list_sig: (u64, usize, ViewLevel),
+    pub lines: Arc<Vec<Line>>,
+    pub group_task: Option<Task<()>>,
 }
 
 impl FolderView {
@@ -33,6 +43,12 @@ impl FolderView {
             scroll: UniformListScrollHandle::new(),
             _task: None,
             sort_task: None,
+            rows: None,
+            rev: 0,
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            list_sig: (u64::MAX, 0, ViewLevel::Details),
+            lines: Arc::new(Vec::new()),
+            group_task: None,
         }
     }
 
@@ -46,6 +62,22 @@ impl FolderView {
 
     pub fn visible_entries(&self) -> Vec<Entry> {
         self.visible.iter().filter_map(|&i| self.all.get(i).cloned()).collect()
+    }
+
+    /// Positions in `visible` in the order they are shown (groups reorder, collapsed hide).
+    pub fn display_positions(&self) -> Vec<usize> {
+        match &self.rows {
+            Some(rows) => rows.iter().filter_map(|r| if let Row::Item(p) = r { Some(*p) } else { None }).collect(),
+            None => (0..self.visible.len()).collect(),
+        }
+    }
+
+    /// Entries in display order (for shift-click ranges and select-all).
+    pub fn display_entries(&self) -> Vec<Entry> {
+        match &self.rows {
+            Some(_) => self.display_positions().into_iter().filter_map(|p| self.entry(p).cloned()).collect(),
+            None => self.visible_entries(),
+        }
     }
 
     pub fn position_of(&self, path: &Path) -> Option<usize> {

@@ -3,9 +3,9 @@ use crate::icons;
 use crate::theme::{Tokens, tokens};
 use crate::workspace::{ContextMenu, Workspace};
 use ek_core::settings::ColumnKind;
-use ek_core::{Entry, SortKey, SizeState, format_size, size_state_text};
+use ek_core::{Entry, Row, SortKey, SizeState, ViewLevel, format_size, kind_label, size_state_text};
 use gpui::{
-    AnyElement, ClickEvent, ExternalPaths, MouseMoveEvent, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, Window,
+    AnyElement, ClickEvent, Div, ExternalPaths, MouseMoveEvent, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful, Window,
     div, prelude::*, px, uniform_list,
 };
 use std::path::PathBuf;
@@ -18,13 +18,7 @@ fn modified_text(e: &Entry) -> String {
 }
 
 fn kind_text(e: &Entry) -> String {
-    if e.is_dir() {
-        "Folder plików".into()
-    } else if e.ext.is_empty() {
-        "Plik".into()
-    } else {
-        format!("Plik {}", e.ext.to_uppercase())
-    }
+    kind_label(e)
 }
 
 fn sort_key(k: ColumnKind) -> SortKey {
@@ -148,9 +142,6 @@ impl Workspace {
             let cell = cell.child(content);
             if k == ColumnKind::Name { cell.flex_1().min_w(px(c.width * 0.5)) } else { cell.w(px(c.width)).flex_none() }
         });
-        let open_path = path.clone();
-        let drag_path = path.clone();
-        let drop_target = entry.is_dir().then(|| entry.path.to_path_buf());
         let skipped = matches!(size_state, Some(SizeState::Skipped));
         let sel_key = if selected && t.animations { crate::anim::key(&e.path) } else { 0 };
         let row = div()
@@ -164,8 +155,24 @@ impl Workspace {
             .when(dim, |d| d.opacity(0.6))
             .when(selected, |d| d.bg(t.selection))
             .when(!selected, |d| d.hover(|s| s.bg(t.hover)))
-            .children(cells)
-            .when_some(drop_target, |d, target| {
+            .children(cells);
+        let _ = path;
+        let row = self.item_handlers(row, &entry, skipped, t, cx);
+        if !selected {
+            return row.into_any_element();
+        }
+        // Newly selected rows fade their highlight in (only selected, on-screen rows animate).
+        let sel = t.selection;
+        crate::anim::enter(row, crate::anim::id("row-sel", sel_key), t, crate::anim::SELECTION, move |d, v| d.bg(sel.opacity(v)))
+    }
+
+    /// Selection, open, drag-out, drop-on-folder and right-click for one entry, in every view.
+    pub(crate) fn item_handlers(&self, el: Stateful<Div>, entry: &Entry, skipped: bool, t: &Tokens, cx: &mut Context<Self>) -> Stateful<Div> {
+        let path = entry.path.clone();
+        let open_path = path.clone();
+        let drag_path = path.clone();
+        let drop_target = entry.is_dir().then(|| entry.path.to_path_buf());
+        el.when_some(drop_target, |d, target| {
                 d.drag_over::<ExternalPaths>({
                     let accent = t.accent;
                     move |s, _, _, _| s.border_1().border_color(accent)
@@ -214,19 +221,14 @@ impl Workspace {
                         ws.click_entry(path.clone(), false, false, cx);
                     }
                     ws.menu = Some(ContextMenu { position: ev.position, paths: ws.selected_paths() });
+                    ws.vs.menu_sub = None;
                     cx.stop_propagation();
                     cx.notify();
                 }),
-            );
-        if !selected {
-            return row.into_any_element();
-        }
-        // Newly selected rows fade their highlight in (only selected, on-screen rows animate).
-        let sel = t.selection;
-        crate::anim::enter(row, crate::anim::id("row-sel", sel_key), t, crate::anim::SELECTION, move |d, v| d.bg(sel.opacity(v)))
+            )
     }
 
-    pub fn render_file_list(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_file_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let Some(view) = self.active_view() else {
             return div().flex_1().into_any_element();
@@ -236,6 +238,8 @@ impl Workspace {
         let error = view.error.clone();
         let loading = view.loading;
         let empty = count == 0 && !loading;
+        let level = self.tabs.active_tab().view;
+        let rows = view.rows.clone();
         let body: AnyElement = if let Some(err) = error.filter(|_| count == 0) {
             div()
                 .flex_1()
@@ -254,14 +258,29 @@ impl Workspace {
                 .text_color(t.text_muted)
                 .child(if self.tabs.active_tab().filter.is_empty() { "Ten folder jest pusty" } else { "Brak wyników" })
                 .into_any_element()
+        } else if level != ViewLevel::Details {
+            self.render_wrapped(level, &t, window, cx)
         } else {
             let tt = t.clone();
+            let lines = rows.as_ref().map_or(count, |r| r.len());
             uniform_list(
                 "files",
-                count,
+                lines,
                 cx.processor(move |ws, range: std::ops::Range<usize>, _window, cx| {
                     let Some(view) = ws.active_view() else { return Vec::new() };
-                    let entries: Vec<(usize, Entry)> = range.clone().filter_map(|i| view.entry(i).cloned().map(|e| (i, e))).collect();
+                    // Grouped: headers between items; `None` marks a header line.
+                    let lines: Vec<(usize, Option<(usize, Entry)>)> = match &view.rows {
+                        Some(rows) => range
+                            .clone()
+                            .filter_map(|i| match rows.get(i)? {
+                                Row::Header { .. } => Some((i, None)),
+                                Row::Item(p) => view.entry(*p).cloned().map(|e| (i, Some((*p, e)))),
+                            })
+                            .collect(),
+                        None => range.clone().filter_map(|i| view.entry(i).cloned().map(|e| (i, Some((i, e))))).collect(),
+                    };
+                    let rows = view.rows.clone();
+                    let entries: Vec<(usize, Entry)> = lines.iter().filter_map(|(_, x)| x.clone()).collect();
                     let this_pc = view.is_this_pc();
                     // Ask for sizes of the folders that are on screen.
                     if !this_pc {
@@ -274,7 +293,16 @@ impl Workspace {
                             ws.request_sizes(need);
                         }
                     }
-                    entries.iter().map(|(i, e)| ws.render_row(*i, e, &tt, cx)).collect()
+                    lines
+                        .iter()
+                        .map(|(line, item)| match item {
+                            Some((p, e)) => ws.render_row(*p, e, &tt, cx),
+                            None => match rows.as_ref().and_then(|r| r.get(*line)) {
+                                Some(Row::Header { label, count, collapsed }) => ws.render_group_header(*line, label, *count, *collapsed, &tt, cx),
+                                _ => div().h(tt.row_height).into_any_element(),
+                            },
+                        })
+                        .collect()
                 }),
             )
             .track_scroll(&scroll)
@@ -309,10 +337,13 @@ impl Workspace {
                 // Right click on empty space: menu for the folder itself.
                 ws.tabs.active_tab_mut().selection.clear();
                 ws.menu = Some(ContextMenu { position: ev.position, paths: vec![] });
+                ws.vs.menu_sub = None;
                 cx.notify();
             }))
-            .child(self.render_header(cx))
+            .relative()
+            .when(level == ViewLevel::Details, |d| d.child(self.render_header(cx)))
             .child(body)
+            .child(self.render_zoom_layer(cx))
             .when(loading && count == 0, |d| {
                 d.child(div().absolute().top(px(60.)).w_full().flex().justify_center().text_color(t.text_muted).child("Wczytywanie…"))
             })
