@@ -21,8 +21,6 @@ pub const PANEL: Duration = Duration::from_millis(200);
 pub const TOAST: Duration = Duration::from_millis(180);
 /// File list fade on folder / tab change.
 pub const CONTENT: Duration = Duration::from_millis(100);
-/// Selected row highlight fade-in.
-pub const SELECTION: Duration = Duration::from_millis(90);
 
 /// Fast start, gentle stop.
 pub fn ease_out_cubic(t: f32) -> f32 {
@@ -106,9 +104,9 @@ mod tests {
 
     #[test]
     fn durations_stay_snappy() {
-        for d in [MENU, DIALOG, PAGE, PANEL, TOAST, CONTENT, SELECTION] {
+        for d in [MENU, DIALOG, PAGE, PANEL, TOAST, CONTENT] {
             assert!(d <= Duration::from_millis(220), "{d:?}");
         }
-        assert!(SELECTION <= CONTENT && CONTENT <= MENU);
+        assert!(CONTENT <= MENU);
     }
 }

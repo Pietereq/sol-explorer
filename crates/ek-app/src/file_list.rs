@@ -159,7 +159,6 @@ impl Workspace {
             if k == ColumnKind::Name { cell.flex_1().min_w(px(c.width * 0.5)) } else { cell.w(px(c.width)).flex_none() }
         });
         let skipped = matches!(size_state, Some(SizeState::Skipped));
-        let sel_key = if selected && t.animations { crate::anim::key(&e.path) } else { 0 };
         let row = div()
             .id(ix)
             .flex()
@@ -177,13 +176,11 @@ impl Workspace {
             .children(cells)
             .child(crate::marquee::probe(e.path.clone(), &self.mq.items));
         let _ = path;
-        let row = self.item_handlers(row, &entry, skipped, false, t, cx);
-        if !selected {
-            return row.into_any_element();
-        }
-        // Newly selected rows fade their highlight in (only selected, on-screen rows animate).
-        let sel = t.selection;
-        crate::anim::enter(row, crate::anim::id("row-sel", sel_key), t, crate::anim::SELECTION, move |d, v| d.bg(sel.opacity(v)))
+        // Same element tree whether selected or not: GPUI keeps a pending click
+        // under the element's id, and wrapping a freshly selected row (e.g. in an
+        // animation) between press and release dropped the second click of a
+        // double click on Windows.
+        self.item_handlers(row, &entry, skipped, false, t, cx).into_any_element()
     }
 
     /// Selection, open, drag-out, drop-on-folder and right-click for one entry, in every view.
