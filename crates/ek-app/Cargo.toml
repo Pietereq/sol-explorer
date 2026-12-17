@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 ek-core = { path = "../ek-core" }
-ek-shell = { path = "/home/claude/shell-stub" } # TEMPSTUB
+ek-shell = { path = "../ek-shell" }
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 unicode-segmentation = "1"
