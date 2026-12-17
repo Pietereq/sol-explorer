@@ -1,41 +1,102 @@
-//! Sidebar: vertical tabs, favorites, drives, recent — order and visibility from the layout.
+//! Sidebar: vertical tabs, favorites (tiles or list), drives, recent — order and visibility
+//! from the layout; settings button pinned at the bottom.
+use crate::assets::icon;
 use crate::platform;
 use crate::theme::{Tokens, tokens};
 use crate::workspace::Workspace;
 use ek_core::format_size;
-use ek_core::settings::SidebarSection;
-use gpui::{AnyElement, Context, MouseButton, SharedString, Window, div, prelude::*, px, relative};
-use std::path::PathBuf;
+use ek_core::settings::{FavoritesStyle, SidebarSection};
+use gpui::{AnyElement, Context, Hsla, MouseButton, SharedString, Window, div, prelude::*, px, relative, rgb};
+use std::path::{Path, PathBuf};
 
-fn section_title(title: &str, t: &Tokens) -> impl IntoElement {
+/// Icon and color for well-known folders (colored like Windows' own), else a plain folder.
+pub fn folder_look(p: &Path, t: &Tokens) -> (&'static str, Hsla) {
+    let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    match name.as_str() {
+        "desktop" => ("monitor", rgb(0x3b8eea).into()),
+        "downloads" => ("download", rgb(0x2fa36b).into()),
+        "documents" => ("file-text", rgb(0x4f7fd9).into()),
+        "pictures" => ("image", rgb(0xd8508f).into()),
+        "music" => ("music", rgb(0xe8743b).into()),
+        "videos" => ("video", rgb(0x8d5fd3).into()),
+        _ => ("folder", t.accent),
+    }
+}
+
+fn section_title(title: &str, ic: &'static str, t: &Tokens) -> impl IntoElement {
     div()
-        .px(t.spacing)
+        .flex()
+        .items_center()
+        .gap(t.sp_half())
+        .px(t.spacing * 1.25)
         .pt(t.spacing * 1.5)
         .pb(t.sp_half())
         .text_size(t.font_size * 0.85)
         .text_color(t.text_muted)
+        .child(icon(ic, px(13.), t.text_muted))
         .child(title.to_string())
 }
 
 impl Workspace {
-    fn place_item(&self, id: SharedString, label: String, path: PathBuf, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn place_item(&self, id: SharedString, label: String, ic: &'static str, color: Hsla, path: PathBuf, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let active = self.current_dir() == path;
         let p2 = path.clone();
         div()
             .id(id)
             .mx(t.sp_half())
-            .px(t.sp_half() * 1.5)
+            .px(t.spacing)
             .h(t.row_height)
             .flex()
             .items_center()
+            .gap(t.spacing)
             .rounded(t.radius)
             .cursor_pointer()
-            .truncate()
             .when(active, |d| d.bg(t.selection))
             .when(!active, |d| d.hover(|s| s.bg(t.hover)))
-            .child(label)
+            .child(icon(ic, px(16.), color))
+            .child(div().flex_1().truncate().child(label))
             .on_click(cx.listener(move |ws, _, _, cx| ws.navigate(path.clone(), cx)))
             .on_mouse_down(MouseButton::Middle, cx.listener(move |ws, _, _, cx| ws.open_tab(p2.clone(), cx)))
+            .into_any_element()
+    }
+
+    fn render_favorite_tiles(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.current_dir();
+        div()
+            .px(t.sp_half())
+            .flex()
+            .flex_wrap()
+            .children(self.settings.favorites.clone().into_iter().enumerate().map(|(i, f)| {
+                let (ic, color) = folder_look(&f, t);
+                let active = current == f;
+                let label = platform::display_name(&f);
+                let p2 = f.clone();
+                div()
+                    .id(SharedString::from(format!("fav-{i}")))
+                    .w(relative(1. / 3.))
+                    .py(t.sp_half())
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.))
+                    .rounded(t.radius)
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(t.selection))
+                    .when(!active, |d| d.hover(|s| s.bg(t.hover)))
+                    .child(
+                        div()
+                            .size(px(30.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(t.radius)
+                            .bg(color.opacity(if t.dark { 0.18 } else { 0.13 }))
+                            .child(icon(ic, px(17.), color)),
+                    )
+                    .child(div().w_full().px_1().text_center().truncate().text_size(t.font_size * 0.82).child(label))
+                    .on_click(cx.listener(move |ws, _, _, cx| ws.navigate(f.clone(), cx)))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(move |ws, _, _, cx| ws.open_tab(p2.clone(), cx)))
+            }))
             .into_any_element()
     }
 
@@ -47,21 +108,24 @@ impl Workspace {
             .iter()
             .map(|tab| {
                 let id = tab.id;
-                let name = platform::display_name(tab.history.current());
+                let dir = tab.history.current().to_path_buf();
+                let name = platform::display_name(&dir);
+                let (ic, color) = if dir.as_os_str().is_empty() { ("monitor", t.text_muted) } else { folder_look(&dir, t) };
                 let is_active = id == active;
                 div()
                     .id(SharedString::from(format!("tab-{id}")))
                     .group("tab")
                     .mx(t.sp_half())
-                    .px(t.sp_half() * 1.5)
+                    .px(t.spacing)
                     .h(t.row_height)
                     .flex()
                     .items_center()
-                    .gap(t.sp_half())
+                    .gap(t.spacing)
                     .rounded(t.radius)
                     .cursor_pointer()
-                    .when(is_active, |d| d.bg(t.bg_elevated).border_1().border_color(t.border))
+                    .when(is_active, |d| d.bg(t.bg_elevated).border_1().border_color(t.border).shadow_sm())
                     .when(!is_active, |d| d.hover(|s| s.bg(t.hover)))
+                    .child(icon(ic, px(15.), color))
                     .child(div().flex_1().truncate().child(name))
                     .when(self.tabs.tabs.len() > 1, |d| {
                         d.child(
@@ -69,11 +133,9 @@ impl Workspace {
                                 .id(SharedString::from(format!("tab-close-{id}")))
                                 .invisible()
                                 .group_hover("tab", |s| s.visible())
-                                .px_1()
                                 .rounded(t.radius / 2.)
-                                .text_color(t.text_muted)
-                                .hover(|s| s.bg(t.hover).text_color(t.text))
-                                .child("×")
+                                .hover(|s| s.bg(t.hover))
+                                .child(icon("x", px(13.), t.text_muted))
                                 .on_click(cx.listener(move |ws, _, _, cx| {
                                     cx.stop_propagation();
                                     ws.close_tab(id, cx)
@@ -89,15 +151,17 @@ impl Workspace {
             div()
                 .id("tab-new")
                 .mx(t.sp_half())
-                .px(t.sp_half() * 1.5)
+                .px(t.spacing)
                 .h(t.row_height)
                 .flex()
                 .items_center()
+                .gap(t.spacing)
                 .rounded(t.radius)
                 .cursor_pointer()
                 .text_color(t.text_muted)
                 .hover(|s| s.bg(t.hover).text_color(t.text))
-                .child("+  Nowa karta")
+                .child(icon("plus", px(15.), t.text_muted))
+                .child("Nowa karta")
                 .on_click(cx.listener(|ws, _, _, cx| {
                     let p = ws.current_dir();
                     ws.open_tab(p, cx)
@@ -108,7 +172,7 @@ impl Workspace {
     }
 
     fn render_drives(&self, t: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut out = vec![self.place_item("this-pc".into(), "Ten komputer".into(), PathBuf::new(), t, cx)];
+        let mut out = vec![self.place_item("this-pc".into(), "Ten komputer".into(), "monitor", t.text_muted, PathBuf::new(), t, cx)];
         for (i, d) in self.drives.iter().enumerate() {
             let label = if d.label.is_empty() {
                 d.root.to_string_lossy().into_owned()
@@ -117,32 +181,45 @@ impl Workspace {
             };
             let used = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
             let bar_color = if used > 0.9 { t.danger } else { t.accent };
+            let ic = match d.kind {
+                ek_core::DriveKind::Removable => "usb",
+                ek_core::DriveKind::Network => "network",
+                _ => "hard-drive",
+            };
             let path = d.root.clone();
             out.push(
                 div()
                     .id(SharedString::from(format!("drive-{i}")))
                     .mx(t.sp_half())
-                    .px(t.sp_half() * 1.5)
+                    .px(t.spacing)
                     .py(t.sp_half())
                     .flex()
-                    .flex_col()
-                    .gap_1()
+                    .gap(t.spacing)
                     .rounded(t.radius)
                     .cursor_pointer()
                     .when(self.current_dir() == path, |d| d.bg(t.selection))
                     .hover(|s| s.bg(t.hover))
-                    .child(div().truncate().child(label))
-                    .when(d.total > 0, |el| {
-                        el.child(div().h(px(4.)).w_full().rounded_full().bg(t.border).child(
-                            div().h_full().w(relative(used)).rounded_full().bg(bar_color),
-                        ))
-                        .child(
-                            div()
-                                .text_size(t.font_size * 0.8)
-                                .text_color(t.text_muted)
-                                .child(format!("{} wolne z {}", format_size(d.free), format_size(d.total))),
-                        )
-                    })
+                    .child(div().pt(px(2.)).child(icon(ic, px(16.), t.text_muted)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .child(div().truncate().child(label))
+                            .when(d.total > 0, |el| {
+                                el.child(div().h(px(4.)).w_full().rounded_full().bg(t.border).child(
+                                    div().h_full().w(relative(used)).rounded_full().bg(bar_color),
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(t.font_size * 0.8)
+                                        .text_color(t.text_muted)
+                                        .child(format!("{} wolne z {}", format_size(d.free), format_size(d.total))),
+                                )
+                            }),
+                    )
                     .on_click(cx.listener(move |ws, _, _, cx| ws.navigate(path.clone(), cx)))
                     .into_any_element(),
             );
@@ -152,46 +229,79 @@ impl Workspace {
 
     pub fn render_sidebar(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
+        let card = self.settings.appearance.content_style == ek_core::settings::ContentStyle::Card;
         let mut col = div()
-            .id("sidebar")
+            .id("sidebar-scroll")
             .flex()
             .flex_col()
-            .flex_none()
-            .w(px(self.settings.layout.sidebar_width))
-            .h_full()
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
-            .pb(t.spacing)
-            .bg(t.sidebar)
-            .border_color(t.border);
-        col = match self.settings.layout.sidebar_side {
-            ek_core::settings::Side::Left => col.border_r_1(),
-            ek_core::settings::Side::Right => col.border_l_1(),
-        };
+            .pb(t.spacing);
         for s in self.settings.layout.sidebar_sections.clone() {
             match s {
                 SidebarSection::Tabs => {
-                    col = col.child(section_title("Karty", &t)).children(self.render_tabs(&t, cx));
+                    col = col.child(section_title("Karty", "layers", &t)).children(self.render_tabs(&t, cx));
                 }
                 SidebarSection::Favorites => {
-                    col = col.child(section_title("Ulubione", &t));
-                    for (i, f) in self.settings.favorites.clone().into_iter().enumerate() {
-                        col = col.child(self.place_item(format!("fav-{i}").into(), platform::display_name(&f), f, &t, cx));
+                    col = col.child(section_title("Ulubione", "star", &t));
+                    if self.settings.appearance.favorites_style == FavoritesStyle::Tiles {
+                        col = col.child(self.render_favorite_tiles(&t, cx));
+                    } else {
+                        for (i, f) in self.settings.favorites.clone().into_iter().enumerate() {
+                            let (ic, color) = folder_look(&f, &t);
+                            col = col.child(self.place_item(format!("fav-{i}").into(), platform::display_name(&f), ic, color, f, &t, cx));
+                        }
                     }
                 }
                 SidebarSection::Drives => {
-                    col = col.child(section_title("Dyski", &t)).children(self.render_drives(&t, cx));
+                    col = col.child(section_title("Dyski", "hard-drive", &t)).children(self.render_drives(&t, cx));
                 }
                 SidebarSection::Recent => {
                     let items: Vec<PathBuf> = self.recent.items().iter().take(8).cloned().collect();
                     if !items.is_empty() {
-                        col = col.child(section_title("Ostatnie", &t));
+                        col = col.child(section_title("Ostatnie", "clock", &t));
                         for (i, p) in items.into_iter().enumerate() {
-                            col = col.child(self.place_item(format!("recent-{i}").into(), platform::display_name(&p), p, &t, cx));
+                            let (ic, color) = folder_look(&p, &t);
+                            col = col.child(self.place_item(format!("recent-{i}").into(), platform::display_name(&p), ic, color, p, &t, cx));
                         }
                     }
                 }
             }
         }
-        col
+        let mut side = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(self.settings.layout.sidebar_width))
+            .h_full()
+            // In card style the sidebar sits on the window chrome; flat style keeps a divider.
+            .when(!card, |d| d.bg(t.sidebar).border_color(t.border))
+            .child(col)
+            .child(
+                div()
+                    .id("sidebar-settings")
+                    .m(t.sp_half())
+                    .px(t.spacing)
+                    .h(t.row_height)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(t.spacing)
+                    .rounded(t.radius)
+                    .cursor_pointer()
+                    .text_color(t.text_muted)
+                    .hover(|s| s.bg(t.hover).text_color(t.text))
+                    .child(icon("settings", px(16.), t.text_muted))
+                    .child("Ustawienia")
+                    .on_click(cx.listener(|ws, _, w, cx| ws.toggle_settings(w, cx))),
+            );
+        if !card {
+            side = match self.settings.layout.sidebar_side {
+                ek_core::settings::Side::Left => side.border_r_1(),
+                ek_core::settings::Side::Right => side.border_l_1(),
+            };
+        }
+        side
     }
 }

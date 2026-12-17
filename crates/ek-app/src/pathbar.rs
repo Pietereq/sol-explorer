@@ -1,4 +1,5 @@
 //! Toolbar: configurable buttons, breadcrumb path bar (click to type), filter field.
+use crate::assets::icon;
 use crate::theme::{Tokens, tokens};
 use crate::workspace::Workspace;
 use ek_core::settings::ToolbarButton as B;
@@ -19,6 +20,24 @@ pub fn glyph(b: B) -> (&'static str, &'static str) {
         B::Delete => ("🗑", "Usuń"),
         B::ToggleHidden => ("◐", "Pokaż ukryte"),
         B::Settings => ("⚙", "Ustawienia"),
+    }
+}
+
+/// Line icon for a toolbar button.
+pub fn icon_name(b: B) -> &'static str {
+    match b {
+        B::Back => "arrow-left",
+        B::Forward => "arrow-right",
+        B::Up => "arrow-up",
+        B::Refresh => "rotate-cw",
+        B::NewFolder => "folder-plus",
+        B::Cut => "scissors",
+        B::Copy => "copy",
+        B::Paste => "clipboard-paste",
+        B::Rename => "pencil",
+        B::Delete => "trash-2",
+        B::ToggleHidden => "eye",
+        B::Settings => "settings",
     }
 }
 
@@ -47,7 +66,8 @@ fn crumbs(dir: &std::path::Path) -> Vec<(String, PathBuf)> {
 
 impl Workspace {
     fn tool_button(&self, b: B, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let (g, tip) = glyph(b);
+        let (_, tip) = glyph(b);
+        let ic = if b == B::ToggleHidden && !self.settings.show_hidden { "eye-off" } else { icon_name(b) };
         let enabled = match b {
             B::Back => self.tabs.active_tab().history.can_back(),
             B::Forward => self.tabs.active_tab().history.can_forward(),
@@ -58,7 +78,7 @@ impl Workspace {
         let on = b == B::ToggleHidden && self.settings.show_hidden;
         div()
             .id(SharedString::from(format!("tb-{b:?}")))
-            .size(t.row_height * 1.1)
+            .size(px(30.))
             .flex()
             .flex_none()
             .items_center()
@@ -68,7 +88,7 @@ impl Workspace {
             .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(t.hover)))
             .when(!enabled, |d| d.opacity(0.35))
             .tooltip(move |_, cx| crate::jobs_panel::tooltip(tip, cx))
-            .child(g)
+            .child(icon(ic, px(16.), t.text))
             .on_click(cx.listener(move |ws, _, window, cx| {
                 if !enabled {
                     return;
@@ -97,16 +117,16 @@ impl Workspace {
             .id("pathbar")
             .flex_1()
             .min_w_0()
-            .h(t.row_height * 1.1)
-            .px(t.spacing)
+            .h(px(30.))
+            .px(t.sp_half())
             .flex()
             .items_center()
             .rounded(t.radius)
-            .bg(t.bg_elevated)
+            .hover(|s| s.bg(t.hover))
             .border_1()
-            .border_color(t.border);
+            .border_color(gpui::transparent_black());
         if self.path_editing {
-            return base.border_color(t.accent).child(self.path_input.clone()).into_any_element();
+            return base.bg(t.bg_elevated).border_color(t.accent).px(t.spacing).child(self.path_input.clone()).into_any_element();
         }
         let dir = self.current_dir();
         let parts = crumbs(&dir);
@@ -115,7 +135,7 @@ impl Workspace {
             .overflow_hidden()
             .children(parts.into_iter().enumerate().map(|(i, (label, path))| {
                 let last = i + 1 == n;
-                let label = if i == 0 && n > 1 { "🖥".to_string() } else { label };
+                let root_icon = i == 0;
                 div()
                     .flex()
                     .flex_none()
@@ -128,13 +148,17 @@ impl Workspace {
                             .cursor_pointer()
                             .when(!last, |d| d.text_color(t.text_muted))
                             .hover(|s| s.bg(t.hover).text_color(t.text))
-                            .child(label)
+                            .flex()
+                            .items_center()
+                            .gap(t.sp_half())
+                            .when(root_icon, |d| d.child(icon("monitor", px(14.), t.text_muted)))
+                            .when(!root_icon || n == 1, |d| d.child(label))
                             .on_click(cx.listener(move |ws, _, _, cx| {
                                 cx.stop_propagation();
                                 ws.navigate(path.clone(), cx)
                             })),
                     )
-                    .when(!last, |d| d.child(div().text_color(t.text_muted).child("›")))
+                    .when(!last, |d| d.child(icon("chevron-right", px(12.), t.text_muted)))
             }))
             .on_click(cx.listener(|ws, _, w, cx| ws.begin_path_edit(w, cx)))
             .into_any_element()
@@ -142,36 +166,44 @@ impl Workspace {
 
     pub fn render_toolbar(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
-        let buttons: Vec<AnyElement> = self.settings.layout.toolbar.clone().into_iter().map(|b| self.tool_button(b, &t, cx)).collect();
-        let (nav, rest): (Vec<_>, Vec<_>) = buttons.into_iter().enumerate().partition(|(i, _)| {
-            matches!(self.settings.layout.toolbar.get(*i), Some(B::Back | B::Forward | B::Up | B::Refresh))
-        });
+        // With the custom title bar, navigation and search live up there.
+        let custom = self.settings.appearance.title_bar == ek_core::settings::TitleBar::Custom;
+        let toolbar = self.settings.layout.toolbar.clone();
+        let is_nav = |b: &B| matches!(b, B::Back | B::Forward | B::Up | B::Refresh);
+        let nav: Vec<AnyElement> = if custom { vec![] } else { toolbar.iter().filter(|b| is_nav(b)).map(|&b| self.tool_button(b, &t, cx)).collect() };
+        let rest: Vec<AnyElement> = toolbar.iter().filter(|b| !is_nav(b)).map(|&b| self.tool_button(b, &t, cx)).collect();
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(t.sp_half())
+            .gap(px(2.))
             .px(t.spacing)
             .py(t.sp_half() * 1.5)
             .border_b_1()
             .border_color(t.border)
-            .children(nav.into_iter().map(|(_, e)| e))
+            .children(nav)
             .child(self.render_path(&t, cx))
-            .child(
-                div()
-                    .w(px(200.))
-                    .flex_none()
-                    .h(t.row_height * 1.1)
-                    .px(t.spacing)
-                    .flex()
-                    .items_center()
-                    .rounded(t.radius)
-                    .bg(t.bg_elevated)
-                    .border_1()
-                    .border_color(t.border)
-                    .child(self.filter_input.clone()),
-            )
-            .children(rest.into_iter().map(|(_, e)| e))
+            .when(!custom, |d| {
+                d.child(
+                    div()
+                        .w(px(200.))
+                        .flex_none()
+                        .h(px(30.))
+                        .px(t.spacing)
+                        .ml(t.sp_half())
+                        .flex()
+                        .items_center()
+                        .gap(t.sp_half())
+                        .rounded(t.radius)
+                        .bg(t.bg_elevated)
+                        .border_1()
+                        .border_color(t.border)
+                        .child(icon("search", px(14.), t.text_muted))
+                        .child(self.filter_input.clone()),
+                )
+            })
+            .child(div().w(t.sp_half()))
+            .children(rest)
     }
 }
 

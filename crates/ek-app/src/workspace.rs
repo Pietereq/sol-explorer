@@ -3,7 +3,7 @@ use crate::actions::*;
 use crate::folder::{FolderView, drive_entries};
 use crate::platform;
 use crate::text_input::{InputEvent, TextInput};
-use crate::theme::{Tokens, tokens};
+use crate::theme::tokens;
 use ek_core::settings::{self, Settings, Theme};
 use ek_core::{
     CancelToken, DriveKind, Entry, JobEvent, JobQueue, ListEvent, Op, OpKind, Priority,
@@ -39,9 +39,7 @@ impl Startup {
         Startup { settings, themes, warnings, dir }
     }
 
-    pub fn active_theme(&self) -> &Theme {
-        settings::find_theme(&self.themes, &self.settings.theme)
-    }
+
 }
 
 pub struct JobInfo {
@@ -89,6 +87,8 @@ pub struct Workspace {
     pending_rename: Option<PathBuf>,
     pub confirm: Option<Confirm>,
     pub menu: Option<ContextMenu>,
+    pub system_dark: bool,
+    applied_backdrop: Option<ek_core::settings::Backdrop>,
     pub drag_origin: Option<(Point<Pixels>, Arc<Path>)>,
     /// The settings page, shown instead of the toolbar and file list while open.
     pub settings_page: Option<Entity<crate::settings_view::SettingsPage>>,
@@ -113,7 +113,7 @@ impl Workspace {
         }
         let jobs = JobQueue::new(Arc::new(ek_shell::ShellBackend));
         let path_input = cx.new(|cx| TextInput::new("Wpisz ścieżkę…", cx));
-        let filter_input = cx.new(|cx| TextInput::new("Filtruj…", cx));
+        let filter_input = cx.new(|cx| TextInput::new("Szukaj", cx));
         let rename_input = cx.new(|cx| TextInput::new("", cx));
         let subs = vec![
             cx.on_app_quit(|ws: &mut Workspace, _| {
@@ -153,6 +153,8 @@ impl Workspace {
             pending_rename: None,
             confirm: None,
             menu: None,
+            system_dark: crate::theme::is_dark(window.appearance()),
+            applied_backdrop: None,
             drag_origin: None,
             settings_page: None,
             settings_dirty: false,
@@ -168,6 +170,11 @@ impl Workspace {
         ws.listen_jobs(cx);
         ws.watch_settings(cx);
         ws.list_focus.focus(window, cx);
+        ws._subs.push(cx.observe_window_appearance(window, |ws, window, cx| {
+            // Windows switched light/dark: matters for "jak w systemie" mode.
+            ws.system_dark = crate::theme::is_dark(window.appearance());
+            ws.apply_settings(cx);
+        }));
         ws
     }
 
@@ -845,8 +852,7 @@ impl Workspace {
     // ---------- settings ----------
 
     pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
-        let theme = settings::find_theme(&self.themes, &self.settings.theme).clone();
-        cx.set_global(Tokens::from_theme(&theme, self.settings.layout.density));
+        cx.set_global(crate::theme::resolve(&self.settings, &self.themes, self.system_dark));
         bind(&self.settings.keymap, cx);
         self.policy = policy_from(&self.settings);
         let ids: Vec<u64> = self.views.keys().copied().collect();
@@ -1090,6 +1096,14 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let layout = self.settings.layout.clone();
+        let a = self.settings.appearance.clone();
+        // Backdrop can change live (Mica/blur); title bar style needs a restart.
+        if self.applied_backdrop != Some(a.backdrop) {
+            window.set_background_appearance(crate::theme::backdrop(a.backdrop));
+            self.applied_backdrop = Some(a.backdrop);
+        }
+        let card = a.content_style == ek_core::settings::ContentStyle::Card;
+        let custom_title = a.title_bar == ek_core::settings::TitleBar::Custom;
         let sidebar = if layout.sidebar_visible { Some(self.render_sidebar(window, cx).into_any_element()) } else { None };
         let main = div().flex().flex_col().flex_1().min_w_0().h_full();
         let main = match self.settings_page.clone() {
@@ -1099,19 +1113,49 @@ impl Render for Workspace {
                 .child(self.render_file_list(window, cx))
                 .when(layout.status_bar, |d| d.child(self.render_status(cx))),
         };
-        let mut row = div().flex().flex_row().size_full();
+        // Card style: the list sits on a raised rounded surface over the window chrome.
+        let main = if card {
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .pb(t.spacing)
+                .when(layout.sidebar_visible && layout.sidebar_side == ek_core::settings::Side::Left, |d| d.pr(t.spacing))
+                .when(layout.sidebar_visible && layout.sidebar_side == ek_core::settings::Side::Right, |d| d.pl(t.spacing))
+                .when(!layout.sidebar_visible, |d| d.px(t.spacing))
+                .when(!custom_title, |d| d.pt(t.spacing))
+                .child(
+                    main.rounded(t.radius * 1.6)
+                        .bg(t.bg)
+                        .border_1()
+                        .border_color(t.border)
+                        .shadow_sm()
+                        .overflow_hidden(),
+                )
+                .into_any_element()
+        } else {
+            main.bg(t.bg).into_any_element()
+        };
+        let mut row = div().flex().flex_row().flex_1().min_h_0().w_full();
         row = match (sidebar, layout.sidebar_side) {
             (Some(s), ek_core::settings::Side::Left) => row.child(s).child(main),
             (Some(s), ek_core::settings::Side::Right) => row.child(main).child(s),
             (None, _) => row.child(main),
         };
+        let body = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .when(custom_title, |d| d.child(self.render_titlebar(window, cx)))
+            .child(row);
         let root = div()
             .id("workspace")
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .size_full()
             .relative()
-            .bg(t.bg)
+            .bg(if card { t.sidebar } else { t.bg })
             .text_color(t.text)
             .font_family(t.font_family.clone())
             .text_size(t.font_size)
@@ -1122,8 +1166,8 @@ impl Render for Workspace {
             }))
             .child(match t.tint {
                 // Tint is laid over the base color, under the content.
-                Some(tint) => div().size_full().bg(tint).child(row).into_any_element(),
-                None => row.into_any_element(),
+                Some(tint) => div().size_full().bg(tint).child(body).into_any_element(),
+                None => body.into_any_element(),
             })
             .children(self.render_jobs(cx))
             .children(self.render_warnings(cx))
