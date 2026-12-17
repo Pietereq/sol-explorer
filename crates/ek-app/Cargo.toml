@@ -20,3 +20,7 @@ anyhow = "1"
 raw-window-handle = "0.6"
 image = { version = "0.25", default-features = false }
 smallvec = "1"
+
+# Linux dev builds only (the shipping target is Windows): enable the X11 backend.
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "=0.3.0", features = ["x11"] }

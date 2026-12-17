@@ -646,7 +646,7 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    crate::theme::tokens(cx).selection,
+                    crate::theme::tokens(cx).accent.opacity(0.35),
                 )),
                 None,
             )
