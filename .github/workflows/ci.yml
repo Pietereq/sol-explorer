@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux (ek-core, ek-shell)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-xcb-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test -p ek-core -p ek-shell
+
+  windows:
+    name: Windows (build, tests, artifact)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release
+        run: cargo build --release -p ek-app
+      - name: Test workspace
+        run: cargo test --workspace
+      - name: Windows smoke tests (ignored by default)
+        run: cargo test -p ek-shell -- --ignored
+      - name: Upload eksplorator.exe
+        uses: actions/upload-artifact@v6
+        with:
+          name: eksplorator-windows
+          path: target/release/eksplorator.exe
+          if-no-files-found: error
