@@ -4,7 +4,7 @@ use crate::entry::Entry;
 /// Indices into `all` whose names match `query`: case-insensitive substring,
 /// or a whole-name wildcard match when the query contains `*` or `?`.
 /// An empty (or whitespace-only) query matches everything.
-pub fn filter_entries<'a>(all: &'a [Entry], query: &str) -> Vec<usize> {
+pub fn filter_entries(all: &[Entry], query: &str) -> Vec<usize> {
     let q = query.trim();
     if q.is_empty() {
         return (0..all.len()).collect();
