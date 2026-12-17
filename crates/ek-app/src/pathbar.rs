@@ -217,6 +217,10 @@ impl Workspace {
                         self.cmd_button("tb-view", view_ic, None, true, true, &t)
                             .on_click(cx.listener(|ws, ev, _, cx| ws.open_dropdown(crate::commandbar::DropdownKind::View, ev, cx))),
                     )
+                    .child(
+                        self.cmd_button("tb-more", "ellipsis", None, true, false, &t)
+                            .on_click(cx.listener(|ws, ev, _, cx| ws.open_dropdown(crate::commandbar::DropdownKind::More, ev, cx))),
+                    )
             });
         if command_bar {
             div().flex().flex_col().flex_none().child(path_row.border_b_0()).child(self.render_command_bar(cx)).into_any_element()

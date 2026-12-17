@@ -33,6 +33,8 @@ pub enum DropAction {
     InvertSelection,
     Properties,
     Settings,
+    /// Exit completely, also the background Win+E helper.
+    Quit,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,6 +108,8 @@ pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group
             Separator,
             item("Właściwości", None, false, DropAction::Properties),
             item("Ustawienia", Some("settings"), false, DropAction::Settings),
+            Separator,
+            item("Zakończ Eksplorator", Some("x"), false, DropAction::Quit),
         ],
     }
 }
@@ -164,6 +168,7 @@ impl Workspace {
                 ek_shell::reveal_properties(&p);
             }
             DropAction::Settings => self.toggle_settings(window, cx),
+            DropAction::Quit => cx.quit(),
         }
         cx.notify();
     }
