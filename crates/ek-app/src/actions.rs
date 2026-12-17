@@ -1,6 +1,7 @@
 //! GPUI actions generated from `ek_core::settings::Action` and bound from the user's keymap.
 use ek_core::settings::{Action as A, Keymap};
-use gpui::{App, KeyBinding, actions};
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, actions};
+use std::rc::Rc;
 
 actions!(
     ek,
@@ -17,30 +18,29 @@ actions!(
 pub const CONTEXT: &str = "Workspace";
 pub const LIST_CONTEXT: &str = "FileList";
 
-fn binding(key: &str, a: A) -> KeyBinding {
-    let c = Some(CONTEXT);
+fn action(a: A) -> Box<dyn Action> {
     match a {
-        A::Copy => KeyBinding::new(key, Copy, c),
-        A::Cut => KeyBinding::new(key, Cut, c),
-        A::Paste => KeyBinding::new(key, Paste, c),
-        A::Delete => KeyBinding::new(key, Delete, c),
-        A::DeletePermanent => KeyBinding::new(key, DeletePermanent, c),
-        A::Rename => KeyBinding::new(key, Rename, c),
-        A::NewFolder => KeyBinding::new(key, NewFolder, c),
-        A::NewTab => KeyBinding::new(key, NewTab, c),
-        A::CloseTab => KeyBinding::new(key, CloseTab, c),
-        A::NextTab => KeyBinding::new(key, NextTab, c),
-        A::PrevTab => KeyBinding::new(key, PrevTab, c),
-        A::Back => KeyBinding::new(key, Back, c),
-        A::Forward => KeyBinding::new(key, Forward, c),
-        A::Up => KeyBinding::new(key, Up, c),
-        A::Refresh => KeyBinding::new(key, Refresh, c),
-        A::FocusPath => KeyBinding::new(key, FocusPath, c),
-        A::FocusFilter => KeyBinding::new(key, FocusFilter, c),
-        A::SelectAll => KeyBinding::new(key, SelectAll, c),
-        A::ToggleHidden => KeyBinding::new(key, ToggleHidden, c),
-        A::OpenSettings => KeyBinding::new(key, OpenSettings, c),
-        A::ComputeSizes => KeyBinding::new(key, ComputeSizes, c),
+        A::Copy => Box::new(Copy),
+        A::Cut => Box::new(Cut),
+        A::Paste => Box::new(Paste),
+        A::Delete => Box::new(Delete),
+        A::DeletePermanent => Box::new(DeletePermanent),
+        A::Rename => Box::new(Rename),
+        A::NewFolder => Box::new(NewFolder),
+        A::NewTab => Box::new(NewTab),
+        A::CloseTab => Box::new(CloseTab),
+        A::NextTab => Box::new(NextTab),
+        A::PrevTab => Box::new(PrevTab),
+        A::Back => Box::new(Back),
+        A::Forward => Box::new(Forward),
+        A::Up => Box::new(Up),
+        A::Refresh => Box::new(Refresh),
+        A::FocusPath => Box::new(FocusPath),
+        A::FocusFilter => Box::new(FocusFilter),
+        A::SelectAll => Box::new(SelectAll),
+        A::ToggleHidden => Box::new(ToggleHidden),
+        A::OpenSettings => Box::new(OpenSettings),
+        A::ComputeSizes => Box::new(ComputeSizes),
     }
 }
 
@@ -61,10 +61,13 @@ pub fn bind(keymap: &Keymap, cx: &mut App) {
         KeyBinding::new("enter", OpenSelected, l),
         KeyBinding::new("escape", ClearSelection, l),
     ]);
+    let ctx = KeyBindingContextPredicate::parse(CONTEXT).ok().map(Rc::new);
     let mut bindings = Vec::new();
     for (key, a) in &keymap.0 {
-        // Inside text inputs, plain editing keys must win over file actions.
-        bindings.push(binding(key, *a));
+        // A key the user mistyped in settings.toml is skipped, never a crash.
+        if let Ok(b) = KeyBinding::load(key, action(*a), ctx.clone(), false, None, cx) {
+            bindings.push(b);
+        }
     }
     cx.bind_keys(bindings);
 }

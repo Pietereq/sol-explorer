@@ -1,0 +1,275 @@
+//! The virtualized file list with configurable columns.
+use crate::icons;
+use crate::theme::{Tokens, tokens};
+use crate::workspace::{ContextMenu, Workspace};
+use ek_core::settings::ColumnKind;
+use ek_core::{Entry, SortKey, SizeState, format_size, size_state_text};
+use gpui::{
+    AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, Window,
+    div, prelude::*, px, uniform_list,
+};
+use std::path::PathBuf;
+
+fn modified_text(e: &Entry) -> String {
+    match e.modified {
+        Some(t) => chrono::DateTime::<chrono::Local>::from(t).format("%d.%m.%Y %H:%M").to_string(),
+        None => String::new(),
+    }
+}
+
+fn kind_text(e: &Entry) -> String {
+    if e.is_dir() {
+        "Folder plików".into()
+    } else if e.ext.is_empty() {
+        "Plik".into()
+    } else {
+        format!("Plik {}", e.ext.to_uppercase())
+    }
+}
+
+fn sort_key(k: ColumnKind) -> SortKey {
+    match k {
+        ColumnKind::Name => SortKey::Name,
+        ColumnKind::Size => SortKey::Size,
+        ColumnKind::Modified => SortKey::Modified,
+        ColumnKind::Kind => SortKey::Kind,
+    }
+}
+
+fn column_title(k: ColumnKind) -> &'static str {
+    match k {
+        ColumnKind::Name => "Nazwa",
+        ColumnKind::Size => "Rozmiar",
+        ColumnKind::Modified => "Data modyfikacji",
+        ColumnKind::Kind => "Typ",
+    }
+}
+
+impl Workspace {
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        let sort = self.tabs.active_tab().sort;
+        div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .h(t.row_height)
+            .px(t.spacing)
+            .border_b_1()
+            .border_color(t.border)
+            .text_color(t.text_muted)
+            .text_size(t.font_size * 0.92)
+            .children(self.settings.layout.columns.iter().map(|c| {
+                let k = c.kind;
+                let active = sort.key == sort_key(k);
+                let arrow = if active { if sort.ascending { " ▲" } else { " ▼" } } else { "" };
+                let cell = div()
+                    .id(SharedString::from(format!("col-{k:?}")))
+                    .flex()
+                    .items_center()
+                    .h_full()
+                    .px(t.sp_half())
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(t.text))
+                    .when(active, |d| d.text_color(t.text))
+                    .when(k == ColumnKind::Size, |d| d.justify_end())
+                    .child(format!("{}{arrow}", column_title(k)))
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        let tab = ws.tabs.active_tab_mut();
+                        if tab.sort.key == sort_key(k) {
+                            tab.sort.ascending = !tab.sort.ascending;
+                        } else {
+                            tab.sort.key = sort_key(k);
+                            tab.sort.ascending = k == ColumnKind::Name;
+                        }
+                        let id = ws.active_id();
+                        ws.recompute(id, cx);
+                    }));
+                if k == ColumnKind::Name { cell.flex_1().min_w(px(c.width * 0.5)) } else { cell.w(px(c.width)).flex_none() }
+            }))
+    }
+
+    fn render_row(&mut self, ix: usize, e: &Entry, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let selected = self.tabs.active_tab().selection.contains(&e.path);
+        let renaming = self.renaming.as_deref() == Some(&*e.path);
+        let path = e.path.clone();
+        let entry = e.clone();
+        let dim = e.hidden || e.system;
+        let size_state = if e.is_dir() && !self.active_view().is_some_and(|v| v.is_this_pc()) {
+            Some(self.sizes.state(&e.path))
+        } else {
+            None
+        };
+        let cells = self.settings.layout.columns.iter().map(|c| {
+            let k = c.kind;
+            let cell = div().flex().items_center().h_full().px(t.sp_half()).overflow_hidden().whitespace_nowrap();
+            let content: AnyElement = match k {
+                ColumnKind::Name if renaming => div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .child(
+                        div()
+                            .px_1()
+                            .rounded(t.radius / 2.)
+                            .border_1()
+                            .border_color(if self.rename_error.is_some() { t.danger } else { t.accent })
+                            .bg(t.bg_elevated)
+                            .child(self.rename_input.clone()),
+                    )
+                    .into_any_element(),
+                ColumnKind::Name => div()
+                    .flex()
+                    .items_center()
+                    .gap(t.sp_half())
+                    .min_w_0()
+                    .child(icons::icon(&entry, t.row_height * 0.62, t, cx))
+                    .child(div().truncate().child(entry.name.to_string()))
+                    .when(entry.denied, |d| d.child(div().text_color(t.text_muted).child("🔒")))
+                    .into_any_element(),
+                ColumnKind::Size => {
+                    let text = match size_state {
+                        Some(s) => size_state_text(s),
+                        None if entry.is_dir() => format_size(entry.size), // drive used space
+                        None => format_size(entry.size),
+                    };
+                    let muted = matches!(size_state, Some(SizeState::Computing { .. } | SizeState::Skipped));
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_end()
+                        .when(muted, |d| d.text_color(t.text_muted))
+                        .child(text)
+                        .into_any_element()
+                }
+                ColumnKind::Modified => div().text_color(t.text_muted).child(modified_text(&entry)).into_any_element(),
+                ColumnKind::Kind => div().text_color(t.text_muted).truncate().child(kind_text(&entry)).into_any_element(),
+            };
+            let cell = cell.child(content);
+            if k == ColumnKind::Name { cell.flex_1().min_w(px(c.width * 0.5)) } else { cell.w(px(c.width)).flex_none() }
+        });
+        let open_path = path.clone();
+        let skipped = matches!(size_state, Some(SizeState::Skipped));
+        div()
+            .id(ix)
+            .flex()
+            .flex_row()
+            .h(t.row_height)
+            .mx(t.sp_half())
+            .px(t.sp_half())
+            .rounded(t.radius)
+            .when(dim, |d| d.opacity(0.6))
+            .when(selected, |d| d.bg(t.selection))
+            .when(!selected, |d| d.hover(|s| s.bg(t.hover)))
+            .children(cells)
+            .on_click(cx.listener(move |ws, ev: &ClickEvent, _, cx| {
+                let m = ev.modifiers();
+                if ev.click_count() >= 2 && !m.control && !m.shift {
+                    if let Some(e) = ws.active_view().and_then(|v| v.position_of(&open_path).and_then(|i| v.entry(i).cloned())) {
+                        ws.open_entry(&e, cx);
+                    }
+                } else {
+                    if skipped && ev.click_count() == 1 {
+                        ws.compute_sizes_now(vec![open_path.to_path_buf()]);
+                    }
+                    ws.click_entry(open_path.clone(), m.control, m.shift, cx);
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |ws, ev: &MouseDownEvent, _, cx| {
+                    if !ws.tabs.active_tab().selection.contains(&path) {
+                        ws.click_entry(path.clone(), false, false, cx);
+                    }
+                    ws.menu = Some(ContextMenu { position: ev.position, paths: ws.selected_paths() });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+    }
+
+    pub fn render_file_list(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        let Some(view) = self.active_view() else {
+            return div().flex_1().into_any_element();
+        };
+        let count = view.visible.len();
+        let scroll = view.scroll.clone();
+        let error = view.error.clone();
+        let loading = view.loading;
+        let empty = count == 0 && !loading;
+        let body: AnyElement = if let Some(err) = error.filter(|_| count == 0) {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(t.text_muted)
+                .child(format!("Nie można otworzyć folderu: {err}"))
+                .into_any_element()
+        } else if empty {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(t.text_muted)
+                .child(if self.tabs.active_tab().filter.is_empty() { "Ten folder jest pusty" } else { "Brak wyników" })
+                .into_any_element()
+        } else {
+            let tt = t.clone();
+            uniform_list(
+                "files",
+                count,
+                cx.processor(move |ws, range: std::ops::Range<usize>, _window, cx| {
+                    let Some(view) = ws.active_view() else { return Vec::new() };
+                    let entries: Vec<(usize, Entry)> = range.clone().filter_map(|i| view.entry(i).cloned().map(|e| (i, e))).collect();
+                    let this_pc = view.is_this_pc();
+                    // Ask for sizes of the folders that are on screen.
+                    if !this_pc {
+                        let need: Vec<PathBuf> = entries
+                            .iter()
+                            .filter(|(_, e)| e.is_dir() && ws.sizes.state(&e.path) == SizeState::Pending)
+                            .map(|(_, e)| e.path.to_path_buf())
+                            .collect();
+                        if !need.is_empty() {
+                            ws.request_sizes(need);
+                        }
+                    }
+                    entries.iter().map(|(i, e)| ws.render_row(*i, e, &tt, cx)).collect()
+                }),
+            )
+            .track_scroll(&scroll)
+            .flex_1()
+            .py(t.sp_half())
+            .into_any_element()
+        };
+        div()
+            .id("file-list")
+            .key_context(crate::actions::LIST_CONTEXT)
+            .track_focus(&self.list_focus)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .on_key_down(cx.listener(|ws, ev, _, cx| {
+                if ws.renaming.is_none() && ws.type_to_jump(ev, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down(MouseButton::Right, cx.listener(|ws, ev: &MouseDownEvent, _, cx| {
+                // Right click on empty space: menu for the folder itself.
+                ws.tabs.active_tab_mut().selection.clear();
+                ws.menu = Some(ContextMenu { position: ev.position, paths: vec![] });
+                cx.notify();
+            }))
+            .child(self.render_header(cx))
+            .child(body)
+            .when(loading && count == 0, |d| {
+                d.child(div().absolute().top(px(60.)).w_full().flex().justify_center().text_color(t.text_muted).child("Wczytywanie…"))
+            })
+            .font_weight(FontWeight::NORMAL)
+            .into_any_element()
+    }
+}

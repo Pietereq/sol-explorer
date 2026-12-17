@@ -1,0 +1,1007 @@
+//! Root view: owns settings, tabs, folder views, the size engine and the job queue.
+use crate::actions::*;
+use crate::folder::{FolderView, drive_entries};
+use crate::platform;
+use crate::text_input::{InputEvent, TextInput};
+use crate::theme::{Tokens, tokens};
+use ek_core::settings::{self, Settings, Theme};
+use ek_core::{
+    CancelToken, DriveKind, Entry, JobEvent, JobQueue, ListEvent, Op, OpKind, Priority,
+    RecentList, SizeEngine, SizePolicy, SizeState, Tabs, list_dir, unique_name, validate_name,
+    visible_indices,
+};
+use futures::StreamExt;
+use futures::channel::mpsc;
+use gpui::{
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels, Point, ScrollStrategy,
+    Subscription, Task, Window, div, prelude::*,
+};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Everything loaded before the window opens.
+pub struct Startup {
+    pub settings: Settings,
+    pub themes: Vec<Theme>,
+    pub warnings: Vec<String>,
+    pub dir: PathBuf,
+}
+
+impl Startup {
+    pub fn load() -> Self {
+        let dir = platform::settings_dir();
+        let (mut settings, themes, warnings) = settings::load(&dir);
+        if settings.favorites.is_empty() {
+            settings.favorites = platform::known_folders();
+        }
+        Startup { settings, themes, warnings, dir }
+    }
+
+    pub fn active_theme(&self) -> &Theme {
+        settings::find_theme(&self.themes, &self.settings.theme)
+    }
+}
+
+pub struct JobInfo {
+    pub id: u64,
+    pub label: String,
+    pub total: Option<u64>,
+    pub done: u64,
+    pub current: String,
+    pub finished_at: Option<Instant>,
+    pub error: Option<String>,
+}
+
+pub struct Confirm {
+    pub text: String,
+    pub op: Op,
+}
+
+pub struct ContextMenu {
+    pub position: Point<Pixels>,
+    pub paths: Vec<PathBuf>,
+}
+
+pub struct Workspace {
+    pub focus: FocusHandle,
+    pub list_focus: FocusHandle,
+    pub settings: Settings,
+    pub themes: Vec<Theme>,
+    pub settings_dir: PathBuf,
+    pub warnings: Vec<String>,
+    pub tabs: Tabs,
+    pub views: HashMap<u64, FolderView>,
+    pub sizes: Arc<SizeEngine>,
+    pub policy: SizePolicy,
+    drive_kinds: HashMap<PathBuf, DriveKind>,
+    pub jobs: JobQueue,
+    pub job_list: Vec<JobInfo>,
+    pub recent: RecentList,
+    pub drives: Vec<platform::Drive>,
+    pub path_input: Entity<TextInput>,
+    pub filter_input: Entity<TextInput>,
+    pub rename_input: Entity<TextInput>,
+    pub path_editing: bool,
+    pub renaming: Option<Arc<Path>>,
+    pub rename_error: Option<String>,
+    pending_rename: Option<PathBuf>,
+    pub confirm: Option<Confirm>,
+    pub menu: Option<ContextMenu>,
+    type_buffer: (String, Instant),
+    _subs: Vec<Subscription>,
+    _bg: Vec<Task<()>>,
+}
+
+impl Workspace {
+    pub fn new(st: Startup, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8);
+        let sizes = Arc::new(SizeEngine::new(threads));
+        let cache = st.dir.join("sizes-cache.json");
+        {
+            let sizes = sizes.clone();
+            std::thread::spawn(move || sizes.load_cache(&cache));
+        }
+        let jobs = JobQueue::new(Arc::new(ek_shell::ShellBackend));
+        let path_input = cx.new(|cx| TextInput::new("Wpisz ścieżkę…", cx));
+        let filter_input = cx.new(|cx| TextInput::new("Filtruj…", cx));
+        let rename_input = cx.new(|cx| TextInput::new("", cx));
+        let subs = vec![
+            cx.on_app_quit(|ws: &mut Workspace, _| {
+                ws.save_size_cache();
+                async {}
+            }),
+            cx.subscribe_in(&path_input, window, Self::on_path_input),
+            cx.subscribe_in(&filter_input, window, Self::on_filter_input),
+            cx.subscribe_in(&rename_input, window, Self::on_rename_input),
+        ];
+        let start = platform::home_dir();
+        let mut ws = Workspace {
+            focus: cx.focus_handle(),
+            list_focus: cx.focus_handle(),
+            policy: policy_from(&st.settings),
+            settings: st.settings,
+            themes: st.themes,
+            settings_dir: st.dir,
+            warnings: st.warnings,
+            tabs: Tabs::new(start.clone()),
+            views: HashMap::new(),
+            sizes,
+            drive_kinds: HashMap::new(),
+            jobs,
+            job_list: Vec::new(),
+            recent: RecentList::new(),
+            drives: platform::drives(),
+            path_input,
+            filter_input,
+            rename_input,
+            path_editing: false,
+            renaming: None,
+            rename_error: None,
+            pending_rename: None,
+            confirm: None,
+            menu: None,
+            type_buffer: (String::new(), Instant::now()),
+            _subs: subs,
+            _bg: Vec::new(),
+        };
+        let id = ws.tabs.active_tab().id;
+        ws.load(id, start, cx);
+        ws.listen_sizes(cx);
+        ws.listen_jobs(cx);
+        ws.watch_settings(cx);
+        ws.list_focus.focus(window, cx);
+        ws
+    }
+
+    // ---------- tabs & navigation ----------
+
+    pub fn active_id(&self) -> u64 {
+        self.tabs.active_tab().id
+    }
+
+    pub fn active_view(&self) -> Option<&FolderView> {
+        self.views.get(&self.active_id())
+    }
+
+    pub fn current_dir(&self) -> PathBuf {
+        self.tabs.active_tab().history.current().to_path_buf()
+    }
+
+    /// Navigate the active tab to `path` (empty path = "Ten komputer").
+    pub fn navigate(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let id = self.active_id();
+        if !path.as_os_str().is_empty() {
+            self.recent.push(path.clone());
+        }
+        let tab = self.tabs.active_tab_mut();
+        tab.history.navigate(path.clone());
+        tab.selection.clear();
+        tab.filter.clear();
+        self.filter_input.update(cx, |i, cx| i.set_text("", None, cx));
+        self.path_editing = false;
+        self.renaming = None;
+        self.load(id, path, cx);
+    }
+
+    pub fn open_tab(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let id = self.tabs.open(path.clone());
+        self.load(id, path, cx);
+        cx.notify();
+    }
+
+    pub fn close_tab(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.tabs.tabs.len() <= 1 {
+            return;
+        }
+        self.tabs.close(id);
+        self.views.remove(&id);
+        cx.notify();
+    }
+
+    pub fn activate_tab(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.tabs.activate(id);
+        if !self.views.contains_key(&id) {
+            let p = self.current_dir();
+            self.load(id, p, cx);
+        }
+        self.renaming = None;
+        cx.notify();
+    }
+
+    // ---------- loading ----------
+
+    pub fn load(&mut self, tab_id: u64, dir: PathBuf, cx: &mut Context<Self>) {
+        // Leaving a folder: its visible-priority size scans no longer matter.
+        self.sizes.cancel_below(Priority::Visible);
+        let mut view = FolderView::new(dir.clone());
+        if view.is_this_pc() {
+            self.drives = platform::drives();
+            view.all = drive_entries(&self.drives);
+            view.loading = false;
+            self.views.insert(tab_id, view);
+            self.recompute(tab_id, cx);
+            return;
+        }
+        let (tx, mut rx) = mpsc::unbounded::<ListEvent>();
+        let cancel = view.cancel.clone();
+        let d = dir.clone();
+        std::thread::spawn(move || {
+            list_dir(&d, 2048, &cancel, &mut |ev| {
+                let _ = tx.unbounded_send(ev);
+            })
+        });
+        view._task = Some(cx.spawn(async move |this, cx| {
+            while let Some(first) = rx.next().await {
+                let mut batch = vec![first];
+                while let Ok(ev) = rx.try_recv() {
+                    batch.push(ev);
+                }
+                if this.update(cx, |ws, cx| ws.apply_list(tab_id, batch, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+        // Live refresh on changes.
+        let wc = CancelToken::new();
+        view.watch_cancel = Some(wc.clone());
+        let (wtx, mut wrx) = mpsc::unbounded::<()>();
+        ek_shell::watch(&dir, wc, move || {
+            let _ = wtx.unbounded_send(());
+        });
+        self._bg.retain(|t| !t.is_ready());
+        let watched = dir.clone();
+        self._bg.push(cx.spawn(async move |this, cx| {
+            while wrx.next().await.is_some() {
+                while let Ok(()) = wrx.try_recv() {}
+                let ok = this.update(cx, |ws, cx| {
+                    ws.sizes.invalidate(&watched);
+                    ws.reload_dir(&watched, cx);
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        }));
+        self.views.insert(tab_id, view);
+        cx.notify();
+    }
+
+    /// Reload every open tab showing `dir`, keeping selection and scroll.
+    pub fn reload_dir(&mut self, dir: &Path, cx: &mut Context<Self>) {
+        let ids: Vec<u64> = self.views.iter().filter(|(_, v)| v.dir == dir).map(|(id, _)| *id).collect();
+        for id in ids {
+            let scroll = self.views.get(&id).map(|v| v.scroll.clone());
+            self.load(id, dir.to_path_buf(), cx);
+            if let (Some(v), Some(s)) = (self.views.get_mut(&id), scroll) {
+                v.scroll = s;
+            }
+        }
+    }
+
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let d = self.current_dir();
+        self.sizes.invalidate(&d);
+        self.reload_dir(&d, cx);
+    }
+
+    fn apply_list(&mut self, tab_id: u64, events: Vec<ListEvent>, cx: &mut Context<Self>) {
+        let Some(view) = self.views.get_mut(&tab_id) else { return };
+        let mut done = false;
+        for ev in events {
+            match ev {
+                ListEvent::Batch(mut b) => view.all.append(&mut b),
+                ListEvent::Done { .. } => done = true,
+                ListEvent::Error(e) => {
+                    view.error = Some(e);
+                    done = true;
+                }
+            }
+        }
+        if done {
+            view.loading = false;
+        }
+        // Small folders: sort every batch; large ones only when finished.
+        if done || view.all.len() <= 5000 {
+            self.recompute(tab_id, cx);
+        } else {
+            let v = self.views.get_mut(&tab_id).expect("view");
+            let start = v.visible.len();
+            v.visible.extend(start..v.all.len());
+            cx.notify();
+        }
+        if done {
+            if let Some(p) = self.pending_rename.take() {
+                self.begin_rename_path(&p, cx);
+            }
+        }
+    }
+
+    /// Recompute visible order (hidden/filter/sort). Large folders are sorted in the background.
+    pub fn recompute(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.tabs.iter().find(|t| t.id == tab_id) else { return };
+        let (filter, sort, show_hidden) = (tab.filter.clone(), tab.sort, self.settings.show_hidden);
+        let Some(view) = self.views.get_mut(&tab_id) else { return };
+        let sizes = self.sizes.clone();
+        let dir_size = move |p: &Path| match sizes.state(p) {
+            SizeState::Done(n) | SizeState::Partial(n) => Some(n),
+            _ => None,
+        };
+        if view.all.len() <= 5000 {
+            view.visible = visible_indices(&view.all, &filter, show_hidden, sort, &dir_size);
+            if let Some(t) = self.tabs.tabs.iter_mut().find(|t| t.id == tab_id) {
+                let entries: Vec<Entry> = view.visible.iter().map(|&i| view.all[i].clone()).collect();
+                t.selection.retain_existing(&entries);
+            }
+            cx.notify();
+            return;
+        }
+        let all = view.all.clone();
+        view.sort_task = Some(cx.spawn(async move |this, cx| {
+            let order = cx
+                .background_spawn(async move { visible_indices(&all, &filter, show_hidden, sort, &dir_size) })
+                .await;
+            let _ = this.update(cx, |ws, cx| {
+                if let Some(v) = ws.views.get_mut(&tab_id) {
+                    v.visible = order;
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    // ---------- folder sizes ----------
+
+    fn listen_sizes(&mut self, cx: &mut Context<Self>) {
+        let rx = self.sizes.subscribe();
+        let (tx, mut arx) = mpsc::unbounded::<()>();
+        std::thread::spawn(move || {
+            while rx.recv().is_ok() {
+                while rx.try_recv().is_ok() {}
+                if tx.unbounded_send(()).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50)); // at most ~20 repaints/s
+            }
+        });
+        self._bg.push(cx.spawn(async move |this, cx| {
+            while arx.next().await.is_some() {
+                while let Ok(()) = arx.try_recv() {}
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn drive_kind(&mut self, p: &Path) -> DriveKind {
+        let root: PathBuf = p.components().take(2).collect();
+        *self.drive_kinds.entry(root.clone()).or_insert_with(|| ek_shell::drive_kind(&root))
+    }
+
+    /// Called while rendering rows: ask for sizes of visible folders (policy permitting).
+    pub fn request_sizes(&mut self, dirs: Vec<PathBuf>) {
+        let mut auto = Vec::new();
+        let mut skip = Vec::new();
+        for d in dirs {
+            let kind = self.drive_kind(&d);
+            if self.policy.should_auto(&d, kind) {
+                auto.push(d);
+            } else {
+                skip.push(d);
+            }
+        }
+        if !skip.is_empty() {
+            self.sizes.mark_skipped(skip);
+        }
+        if !auto.is_empty() {
+            self.sizes.request(auto, Priority::Visible);
+        }
+    }
+
+    pub fn compute_sizes_now(&mut self, paths: Vec<PathBuf>) {
+        self.sizes.request(paths, Priority::Visible);
+    }
+
+    // ---------- selection helpers ----------
+
+    pub fn selected_paths(&self) -> Vec<PathBuf> {
+        self.tabs.active_tab().selection.paths().iter().map(|p| p.to_path_buf()).collect()
+    }
+
+    pub fn click_entry(&mut self, path: Arc<Path>, ctrl: bool, shift: bool, cx: &mut Context<Self>) {
+        let entries = if shift { self.active_view().map(|v| v.visible_entries()) } else { None };
+        let sel = &mut self.tabs.active_tab_mut().selection;
+        if ctrl {
+            sel.toggle(path);
+        } else if shift {
+            sel.extend_to(entries.as_deref().unwrap_or(&[]), &path);
+        } else {
+            sel.select_only(path);
+        }
+        self.menu = None;
+        cx.notify();
+    }
+
+    pub fn open_entry(&mut self, e: &Entry, cx: &mut Context<Self>) {
+        if e.is_dir() {
+            self.navigate(e.path.to_path_buf(), cx);
+        } else {
+            ek_shell::open(&e.path);
+        }
+    }
+
+    fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
+        let Some(view) = self.active_view() else { return };
+        if view.visible.is_empty() {
+            return;
+        }
+        let sel = &self.tabs.active_tab().selection;
+        let cur = sel
+            .paths()
+            .last()
+            .and_then(|p| view.position_of(p))
+            .map(|i| i as isize)
+            .unwrap_or(-1);
+        let n = view.visible.len() as isize;
+        let next = if cur < 0 && delta > 0 { 0 } else { (cur + delta).clamp(0, n - 1) } as usize;
+        let Some(e) = view.entry(next) else { return };
+        let path = e.path.clone();
+        view.scroll.scroll_to_item(next, ScrollStrategy::Nearest);
+        self.click_entry(path, false, extend, cx);
+    }
+
+    // ---------- file operations ----------
+
+    pub fn submit(&mut self, op: Op, label: String) {
+        let id = self.jobs.submit(op);
+        self.job_list.push(JobInfo {
+            id,
+            label,
+            total: None,
+            done: 0,
+            current: String::new(),
+            finished_at: None,
+            error: None,
+        });
+    }
+
+    fn listen_jobs(&mut self, cx: &mut Context<Self>) {
+        let rx = self.jobs.subscribe();
+        let (tx, mut arx) = mpsc::unbounded::<JobEvent>();
+        std::thread::spawn(move || {
+            while let Ok(ev) = rx.recv() {
+                if tx.unbounded_send(ev).is_err() {
+                    break;
+                }
+            }
+        });
+        self._bg.push(cx.spawn(async move |this, cx| {
+            while let Some(ev) = arx.next().await {
+                if this.update(cx, |ws, cx| ws.on_job_event(ev, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn on_job_event(&mut self, ev: JobEvent, cx: &mut Context<Self>) {
+        let find = |list: &mut Vec<JobInfo>, id: u64| list.iter_mut().position(|j| j.id == id);
+        match ev {
+            JobEvent::Started { id, total_bytes } => {
+                if let Some(i) = find(&mut self.job_list, id) {
+                    self.job_list[i].total = total_bytes;
+                }
+            }
+            JobEvent::Progress { id, done_bytes, current } => {
+                if let Some(i) = find(&mut self.job_list, id) {
+                    self.job_list[i].done = done_bytes;
+                    self.job_list[i].current = current.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                }
+            }
+            JobEvent::Finished { id, affected_dirs } => self.finish_job(id, None, affected_dirs, cx),
+            JobEvent::Failed { id, error, affected_dirs } => {
+                self.warnings.push(error.clone());
+                self.finish_job(id, Some(error), affected_dirs, cx)
+            }
+            JobEvent::Cancelled { id } => self.finish_job(id, Some("Anulowano".into()), vec![], cx),
+        }
+        cx.notify();
+    }
+
+    fn finish_job(&mut self, id: u64, error: Option<String>, dirs: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if let Some(j) = self.job_list.iter_mut().find(|j| j.id == id) {
+            j.finished_at = Some(Instant::now());
+            j.error = error;
+        }
+        for d in &dirs {
+            self.sizes.invalidate(d);
+            self.reload_dir(d, cx);
+        }
+        // Hide finished jobs after 2 s.
+        self._bg.retain(|t| !t.is_ready());
+        self._bg.push(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(2100)).await;
+            let _ = this.update(cx, |ws, cx| {
+                ws.job_list.retain(|j| j.finished_at.is_none_or(|t| t.elapsed() < Duration::from_secs(2) || j.error.is_some() && t.elapsed() < Duration::from_secs(6)));
+                cx.notify();
+            });
+        }));
+    }
+
+    pub fn copy(&mut self, cut: bool) {
+        let paths = self.selected_paths();
+        if !paths.is_empty() {
+            if let Err(e) = ek_shell::clipboard_set_files(&paths, cut) {
+                self.warnings.push(e);
+            }
+        }
+    }
+
+    pub fn paste(&mut self, cx: &mut Context<Self>) {
+        let dest = self.current_dir();
+        if dest.as_os_str().is_empty() {
+            return;
+        }
+        let Some((paths, cut)) = ek_shell::clipboard_get_files() else { return };
+        if paths.is_empty() {
+            return;
+        }
+        let n = paths.len();
+        let kind = if cut { OpKind::Move } else { OpKind::Copy };
+        let label = format!("{} {} elem.", if cut { "Przenoszenie" } else { "Kopiowanie" }, n);
+        self.submit(Op { kind, sources: paths, dest: Some(dest) }, label);
+        cx.notify();
+    }
+
+    pub fn delete(&mut self, permanent: bool, cx: &mut Context<Self>) {
+        let paths = self.selected_paths();
+        if paths.is_empty() {
+            return;
+        }
+        let n = paths.len();
+        if permanent {
+            self.confirm = Some(Confirm {
+                text: format!("Usunąć trwale {n} {}? Tego nie da się cofnąć.", elements(n)),
+                op: Op { kind: OpKind::DeletePermanent, sources: paths, dest: None },
+            });
+        } else if self.settings.confirm_recycle {
+            self.confirm = Some(Confirm {
+                text: format!("Przenieść {n} {} do Kosza?", elements(n)),
+                op: Op { kind: OpKind::Recycle, sources: paths, dest: None },
+            });
+        } else {
+            self.submit(Op { kind: OpKind::Recycle, sources: paths, dest: None }, format!("Do Kosza: {n} {}", elements(n)));
+        }
+        cx.notify();
+    }
+
+    pub fn confirm_yes(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = self.confirm.take() {
+            let label = match c.op.kind {
+                OpKind::DeletePermanent => "Usuwanie".to_string(),
+                _ => "Do Kosza".to_string(),
+            };
+            self.submit(c.op, label);
+        }
+        cx.notify();
+    }
+
+    pub fn new_folder(&mut self, cx: &mut Context<Self>) {
+        let dir = self.current_dir();
+        if dir.as_os_str().is_empty() {
+            return;
+        }
+        let name = unique_name(&dir, "Nowy folder");
+        self.pending_rename = Some(dir.join(&name));
+        self.submit(Op { kind: OpKind::NewFolder { name }, sources: vec![], dest: Some(dir) }, "Nowy folder".into());
+        cx.notify();
+    }
+
+    pub fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.selected_paths().pop() else { return };
+        self.begin_rename_path(&p, cx);
+        self.rename_input.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    fn begin_rename_path(&mut self, p: &Path, cx: &mut Context<Self>) {
+        let Some(view) = self.active_view() else { return };
+        let Some(ix) = view.position_of(p) else { return };
+        let Some(e) = view.entry(ix) else { return };
+        let name = e.name.to_string();
+        let stem_end = if e.is_dir() { name.len() } else { name.rfind('.').filter(|&i| i > 0).unwrap_or(name.len()) };
+        let path = e.path.clone();
+        view.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        self.tabs.active_tab_mut().selection.select_only(path.clone());
+        self.renaming = Some(path);
+        self.rename_error = None;
+        self.rename_input.update(cx, |i, cx| i.set_text(name, Some(0..stem_end), cx));
+        cx.notify();
+    }
+
+    fn on_rename_input(&mut self, _: &Entity<TextInput>, ev: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match ev {
+            InputEvent::Changed(t) => {
+                self.rename_error = validate_name(t).err().map(|e| e.to_string());
+                cx.notify();
+            }
+            InputEvent::Submit(t) => {
+                let Some(path) = self.renaming.clone() else { return };
+                if let Err(e) = validate_name(t) {
+                    self.rename_error = Some(e.to_string());
+                    cx.notify();
+                    return;
+                }
+                let unchanged = path.file_name().is_some_and(|n| n.to_string_lossy() == t.as_ref());
+                if !unchanged {
+                    self.submit(
+                        Op { kind: OpKind::Rename { new_name: t.to_string() }, sources: vec![path.to_path_buf()], dest: None },
+                        "Zmiana nazwy".into(),
+                    );
+                }
+                self.renaming = None;
+                self.list_focus.focus(window, cx);
+                cx.notify();
+            }
+            InputEvent::Cancel => {
+                self.renaming = None;
+                self.list_focus.focus(window, cx);
+                cx.notify();
+            }
+            InputEvent::Blur => {}
+        }
+    }
+
+    // ---------- path bar & filter ----------
+
+    pub fn begin_path_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cur = self.current_dir().to_string_lossy().into_owned();
+        let len = cur.len();
+        self.path_input.update(cx, |i, cx| i.set_text(cur, Some(0..len), cx));
+        self.path_editing = true;
+        self.path_input.read(cx).focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    fn on_path_input(&mut self, _: &Entity<TextInput>, ev: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match ev {
+            InputEvent::Submit(t) => {
+                let raw = t.trim().trim_matches('"');
+                let p = if raw.eq_ignore_ascii_case("ten komputer") { PathBuf::new() } else { expand(raw) };
+                if p.as_os_str().is_empty() || p.is_dir() {
+                    self.navigate(p, cx);
+                    self.list_focus.focus(window, cx);
+                } else if p.is_file() {
+                    ek_shell::open(&p);
+                } else {
+                    self.warnings.push(format!("Nie znaleziono: {raw}"));
+                }
+                self.path_editing = false;
+                cx.notify();
+            }
+            InputEvent::Cancel => {
+                self.path_editing = false;
+                self.list_focus.focus(window, cx);
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    fn on_filter_input(&mut self, _: &Entity<TextInput>, ev: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match ev {
+            InputEvent::Changed(t) => {
+                self.tabs.active_tab_mut().filter = t.to_string();
+                let id = self.active_id();
+                self.recompute(id, cx);
+            }
+            InputEvent::Submit(_) => self.list_focus.focus(window, cx),
+            InputEvent::Cancel => {
+                self.filter_input.update(cx, |i, cx| i.set_text("", None, cx));
+                self.tabs.active_tab_mut().filter.clear();
+                let id = self.active_id();
+                self.recompute(id, cx);
+                self.list_focus.focus(window, cx);
+            }
+            InputEvent::Blur => {}
+        }
+    }
+
+    /// Letters typed in the list jump to the first matching name.
+    pub fn type_to_jump(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let m = &ev.keystroke.modifiers;
+        if m.control || m.alt || m.platform {
+            return false;
+        }
+        let Some(ch) = ev.keystroke.key_char.as_deref() else { return false };
+        if ch.chars().count() != 1 || ch.chars().any(char::is_control) {
+            return false;
+        }
+        if self.type_buffer.1.elapsed() > Duration::from_millis(800) {
+            self.type_buffer.0.clear();
+        }
+        self.type_buffer.0.push_str(&ch.to_lowercase());
+        self.type_buffer.1 = Instant::now();
+        let needle = self.type_buffer.0.clone();
+        let Some(view) = self.active_view() else { return false };
+        let hit = (0..view.visible.len()).find(|&i| view.entry(i).is_some_and(|e| e.name.to_lowercase().starts_with(&needle)));
+        if let Some(i) = hit {
+            let p = view.entry(i).map(|e| e.path.clone());
+            view.scroll.scroll_to_item(i, ScrollStrategy::Nearest);
+            if let Some(p) = p {
+                self.click_entry(p, false, false, cx);
+            }
+        }
+        true
+    }
+
+    // ---------- settings ----------
+
+    pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        let theme = settings::find_theme(&self.themes, &self.settings.theme).clone();
+        cx.set_global(Tokens::from_theme(&theme, self.settings.layout.density));
+        bind(&self.settings.keymap, cx);
+        self.policy = policy_from(&self.settings);
+        let ids: Vec<u64> = self.views.keys().copied().collect();
+        for id in ids {
+            self.recompute(id, cx);
+        }
+        cx.refresh_windows();
+    }
+
+    pub fn save_settings(&mut self) {
+        if let Err(e) = settings::save(&self.settings_dir, &self.settings) {
+            self.warnings.push(format!("Nie udało się zapisać ustawień: {e}"));
+        }
+    }
+
+    /// Hand-edited settings/theme files apply live.
+    fn watch_settings(&mut self, cx: &mut Context<Self>) {
+        let dir = self.settings_dir.clone();
+        let _ = std::fs::create_dir_all(&dir);
+        let (tx, mut rx) = mpsc::unbounded::<()>();
+        let tx2 = tx.clone();
+        ek_shell::watch(&dir, CancelToken::new(), move || {
+            let _ = tx.unbounded_send(());
+        });
+        ek_shell::watch(&dir.join(settings::THEMES_DIR), CancelToken::new(), move || {
+            let _ = tx2.unbounded_send(());
+        });
+        self._bg.push(cx.spawn(async move |this, cx| {
+            while rx.next().await.is_some() {
+                while let Ok(()) = rx.try_recv() {}
+                let ok = this.update(cx, |ws, cx| {
+                    let (mut s, themes, warnings) = settings::load(&ws.settings_dir);
+                    if s.favorites.is_empty() {
+                        s.favorites = platform::known_folders();
+                    }
+                    if s != ws.settings || themes != ws.themes {
+                        ws.settings = s;
+                        ws.themes = themes;
+                        ws.warnings.extend(warnings);
+                        ws.apply_settings(cx);
+                    }
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    pub fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
+        self.settings.show_hidden = !self.settings.show_hidden;
+        self.save_settings();
+        let ids: Vec<u64> = self.views.keys().copied().collect();
+        for id in ids {
+            self.recompute(id, cx);
+        }
+    }
+
+    pub fn save_size_cache(&self) {
+        let _ = self.sizes.save_cache(&self.settings_dir.join("sizes-cache.json"));
+    }
+
+    // ---------- action handlers ----------
+
+    fn register_actions<E: InteractiveElement>(&self, el: E, cx: &mut Context<Self>) -> E {
+        el.on_action(cx.listener(|ws, _: &Copy, _, _| ws.copy(false)))
+            .on_action(cx.listener(|ws, _: &Cut, _, _| ws.copy(true)))
+            .on_action(cx.listener(|ws, _: &Paste, _, cx| ws.paste(cx)))
+            .on_action(cx.listener(|ws, _: &Delete, _, cx| ws.delete(false, cx)))
+            .on_action(cx.listener(|ws, _: &DeletePermanent, _, cx| ws.delete(true, cx)))
+            .on_action(cx.listener(|ws, _: &Rename, w, cx| ws.begin_rename(w, cx)))
+            .on_action(cx.listener(|ws, _: &NewFolder, _, cx| ws.new_folder(cx)))
+            .on_action(cx.listener(|ws, _: &NewTab, _, cx| {
+                let p = ws.current_dir();
+                ws.open_tab(p, cx)
+            }))
+            .on_action(cx.listener(|ws, _: &CloseTab, _, cx| {
+                let id = ws.active_id();
+                ws.close_tab(id, cx)
+            }))
+            .on_action(cx.listener(|ws, _: &NextTab, _, cx| {
+                ws.tabs.next();
+                let id = ws.active_id();
+                ws.activate_tab(id, cx)
+            }))
+            .on_action(cx.listener(|ws, _: &PrevTab, _, cx| {
+                ws.tabs.prev();
+                let id = ws.active_id();
+                ws.activate_tab(id, cx)
+            }))
+            .on_action(cx.listener(|ws, _: &Back, _, cx| ws.go_history(true, cx)))
+            .on_action(cx.listener(|ws, _: &Forward, _, cx| ws.go_history(false, cx)))
+            .on_action(cx.listener(|ws, _: &Up, _, cx| ws.go_up(cx)))
+            .on_action(cx.listener(|ws, _: &Refresh, _, cx| ws.refresh(cx)))
+            .on_action(cx.listener(|ws, _: &FocusPath, w, cx| ws.begin_path_edit(w, cx)))
+            .on_action(cx.listener(|ws, _: &FocusFilter, w, cx| {
+                ws.filter_input.read(cx).focus_handle(cx).focus(w, cx);
+                cx.notify()
+            }))
+            .on_action(cx.listener(|ws, _: &SelectAll, _, cx| {
+                let entries = ws.active_view().map(|v| v.visible_entries()).unwrap_or_default();
+                ws.tabs.active_tab_mut().selection.select_all(&entries);
+                cx.notify()
+            }))
+            .on_action(cx.listener(|ws, _: &ToggleHidden, _, cx| ws.toggle_hidden(cx)))
+            .on_action(cx.listener(|ws, _: &OpenSettings, _, cx| ws.open_settings_file(cx)))
+            .on_action(cx.listener(|ws, _: &ComputeSizes, _, cx| {
+                let mut paths = ws.selected_paths();
+                if paths.is_empty() {
+                    paths = ws.active_view().map(|v| v.visible_entries().into_iter().filter(|e| e.is_dir()).map(|e| e.path.to_path_buf()).collect()).unwrap_or_default();
+                }
+                ws.compute_sizes_now(paths);
+                cx.notify()
+            }))
+            .on_action(cx.listener(|ws, _: &MoveUp, _, cx| ws.move_cursor(-1, false, cx)))
+            .on_action(cx.listener(|ws, _: &MoveDown, _, cx| ws.move_cursor(1, false, cx)))
+            .on_action(cx.listener(|ws, _: &ExtendUp, _, cx| ws.move_cursor(-1, true, cx)))
+            .on_action(cx.listener(|ws, _: &ExtendDown, _, cx| ws.move_cursor(1, true, cx)))
+            .on_action(cx.listener(|ws, _: &PageUp, _, cx| ws.move_cursor(-20, false, cx)))
+            .on_action(cx.listener(|ws, _: &PageDown, _, cx| ws.move_cursor(20, false, cx)))
+            .on_action(cx.listener(|ws, _: &First, _, cx| ws.move_cursor(-1_000_000, false, cx)))
+            .on_action(cx.listener(|ws, _: &Last, _, cx| ws.move_cursor(1_000_000, false, cx)))
+            .on_action(cx.listener(|ws, _: &OpenSelected, _, cx| {
+                let Some(v) = ws.active_view() else { return };
+                let sel = ws.tabs.active_tab().selection.paths();
+                let entries: Vec<Entry> = sel.iter().filter_map(|p| v.position_of(p).and_then(|i| v.entry(i).cloned())).collect();
+                if let [one] = entries.as_slice() {
+                    ws.open_entry(one, cx);
+                } else {
+                    for e in entries.iter().filter(|e| !e.is_dir()) {
+                        ek_shell::open(&e.path);
+                    }
+                }
+            }))
+            .on_action(cx.listener(|ws, _: &ClearSelection, _, cx| {
+                ws.tabs.active_tab_mut().selection.clear();
+                ws.menu = None;
+                ws.confirm = None;
+                cx.notify()
+            }))
+    }
+
+    pub fn go_history(&mut self, back: bool, cx: &mut Context<Self>) {
+        let id = self.active_id();
+        let h = &mut self.tabs.active_tab_mut().history;
+        let p = if back { h.back() } else { h.forward() }.map(Path::to_path_buf);
+        if let Some(p) = p {
+            self.tabs.active_tab_mut().selection.clear();
+            self.load(id, p, cx);
+        }
+    }
+
+    pub fn go_up(&mut self, cx: &mut Context<Self>) {
+        let cur = self.current_dir();
+        if cur.as_os_str().is_empty() {
+            return;
+        }
+        let up = ek_core::parent(&cur).unwrap_or_default();
+        self.navigate(up, cx);
+        // Re-select the folder we came from.
+        self.tabs.active_tab_mut().selection.select_only(Arc::from(cur.as_path()));
+    }
+
+    pub fn open_settings_file(&mut self, cx: &mut Context<Self>) {
+        // The settings page (Task 11) replaces this; until then open the TOML file.
+        let f = self.settings_dir.join(settings::SETTINGS_FILE);
+        if !f.exists() {
+            self.save_settings();
+        }
+        ek_shell::open(&f);
+        cx.notify();
+    }
+}
+
+pub fn elements(n: usize) -> &'static str {
+    match n {
+        1 => "element",
+        n if (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100)) => "elementy",
+        _ => "elementów",
+    }
+}
+
+fn expand(raw: &str) -> PathBuf {
+    let mut s = raw.to_string();
+    for var in ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "SystemRoot", "ProgramFiles"] {
+        let pat = format!("%{var}%");
+        if s.to_lowercase().contains(&pat.to_lowercase()) {
+            if let Ok(v) = std::env::var(var) {
+                let i = s.to_lowercase().find(&pat.to_lowercase()).unwrap_or(0);
+                s.replace_range(i..i + pat.len(), &v);
+            }
+        }
+    }
+    if let Some(rest) = s.strip_prefix('~') {
+        return platform::home_dir().join(rest.trim_start_matches(['/', '\\']));
+    }
+    PathBuf::from(s)
+}
+
+fn policy_from(s: &Settings) -> SizePolicy {
+    let p = &s.size_policy;
+    SizePolicy {
+        skip_network: p.skip_network,
+        skip_removable: p.skip_removable,
+        skip_system_root: p.skip_system_root,
+        skip_paths: p.skip_paths.clone(),
+        ..SizePolicy::default()
+    }
+}
+
+impl Focusable for Workspace {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        let layout = self.settings.layout.clone();
+        let sidebar = if layout.sidebar_visible { Some(self.render_sidebar(window, cx).into_any_element()) } else { None };
+        let main = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(self.render_toolbar(window, cx))
+            .child(self.render_file_list(window, cx))
+            .when(layout.status_bar, |d| d.child(self.render_status(cx)));
+        let mut row = div().flex().flex_row().size_full();
+        row = match (sidebar, layout.sidebar_side) {
+            (Some(s), ek_core::settings::Side::Left) => row.child(s).child(main),
+            (Some(s), ek_core::settings::Side::Right) => row.child(main).child(s),
+            (None, _) => row.child(main),
+        };
+        let root = div()
+            .id("workspace")
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .size_full()
+            .relative()
+            .bg(t.bg)
+            .text_color(t.text)
+            .font_family(t.font_family.clone())
+            .text_size(t.font_size)
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|ws, _, _, cx| {
+                if ws.menu.take().is_some() {
+                    cx.notify();
+                }
+            }))
+            .child(match t.tint {
+                // Tint is laid over the base color, under the content.
+                Some(tint) => div().size_full().bg(tint).child(row).into_any_element(),
+                None => row.into_any_element(),
+            })
+            .children(self.render_jobs(cx))
+            .children(self.render_warnings(cx))
+            .children(self.render_confirm(cx))
+            .children(self.render_menu(window, cx));
+        self.register_actions(root, cx)
+    }
+}
+
