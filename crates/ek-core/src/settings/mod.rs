@@ -6,6 +6,7 @@
 //! for the UI banner. Unknown fields are ignored and missing ones defaulted, so files from
 //! older or newer versions keep working.
 
+pub mod appearance;
 pub mod keys;
 pub mod layout;
 pub mod theme;
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub use appearance::{effective_theme, Appearance, Backdrop, ContentStyle, FavoritesStyle, Mode, TitleBar, ACCENTS};
 pub use keys::{Action, Keymap};
 pub use layout::{Column, ColumnKind, Density, Layout, Side, SidebarSection, ToolbarButton};
 pub use theme::{bundled_themes, contrast, Colors, Rgba, Theme};
@@ -58,6 +60,7 @@ pub struct Settings {
     pub layout: Layout,
     pub size_policy: SizePolicySettings,
     pub keymap: Keymap,
+    pub appearance: Appearance,
 }
 
 impl Default for Settings {
@@ -70,6 +73,7 @@ impl Default for Settings {
             layout: Layout::default(),
             size_policy: SizePolicySettings::default(),
             keymap: Keymap::default(),
+            appearance: Appearance::default(),
         }
     }
 }

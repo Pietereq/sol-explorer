@@ -184,6 +184,11 @@ impl Default for Theme {
 impl Theme {
     /// Clamps metrics to usable ranges and fills an empty name, so a hand-edited theme
     /// can never make the UI unusable.
+    /// Dark theme = dark background (used to group themes and pick light/dark lists).
+    pub fn is_dark(&self) -> bool {
+        self.colors.bg.luminance() < 0.2
+    }
+
     pub fn sanitize(&mut self, fallback_name: &str) {
         if self.name.trim().is_empty() {
             self.name = fallback_name.to_string();
