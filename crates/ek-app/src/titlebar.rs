@@ -13,6 +13,7 @@ impl Workspace {
         div()
             .id(id)
             .size(px(30.))
+            .occlude()
             .flex()
             .flex_none()
             .items_center()
@@ -38,6 +39,8 @@ impl Workspace {
             .flex()
             .items_center()
             .justify_center()
+            // Occlude the title bar's Drag area behind, else the hit test answers "caption".
+            .occlude()
             .window_control_area(area)
             .hover(move |s| s.bg(hover))
             .group(id)
@@ -77,6 +80,7 @@ impl Workspace {
                 // Search / filter in the middle.
                 div()
                     .id("title-search")
+                    .occlude()
                     .w(px(420.))
                     .min_w(px(160.))
                     .h(px(28.))
