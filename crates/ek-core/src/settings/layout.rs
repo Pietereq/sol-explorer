@@ -121,9 +121,34 @@ pub const MIN_SIDEBAR_WIDTH: f32 = 120.0;
 pub const MAX_SIDEBAR_WIDTH: f32 = 640.0;
 pub const MIN_COLUMN_WIDTH: f32 = 40.0;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolbarStyle {
+    #[default]
+    Icons,
+    CommandBar,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TabsPosition {
+    InList,
+    #[default]
+    Bottom,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
+    /// Icon-only toolbar (Arke-like) or Windows 11 style command bar with labels.
+    pub toolbar_style: ToolbarStyle,
+    /// Tabs as a sidebar section, or pinned at the bottom of the sidebar.
+    pub tabs_position: TabsPosition,
+    /// View and grouping new tabs start with.
+    pub default_view: crate::viewmode::ViewLevel,
+    pub default_group: crate::viewmode::GroupBy,
+    /// Smooth animations (menus, panels, hover); off = instant.
+    pub animations: bool,
     pub sidebar_visible: bool,
     pub sidebar_side: Side,
     pub sidebar_width: f32,
@@ -143,6 +168,11 @@ pub struct Layout {
 impl Default for Layout {
     fn default() -> Self {
         Layout {
+            toolbar_style: ToolbarStyle::Icons,
+            tabs_position: TabsPosition::Bottom,
+            default_view: Default::default(),
+            default_group: Default::default(),
+            animations: true,
             sidebar_visible: true,
             sidebar_side: Side::Left,
             sidebar_width: 240.0,

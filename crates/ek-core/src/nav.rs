@@ -140,11 +140,21 @@ pub struct Tab {
     pub sort: SortSpec,
     pub filter: String,
     pub selection: Selection,
+    pub view: crate::viewmode::ViewLevel,
+    pub group: crate::viewmode::GroupBy,
 }
 
 impl Tab {
     pub fn new(id: u64, path: PathBuf) -> Self {
-        Tab { id, history: History::new(path), sort: SortSpec::default(), filter: String::new(), selection: Selection::default() }
+        Tab {
+            id,
+            history: History::new(path),
+            sort: SortSpec::default(),
+            filter: String::new(),
+            selection: Selection::default(),
+            view: Default::default(),
+            group: Default::default(),
+        }
     }
 }
 

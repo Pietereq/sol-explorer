@@ -13,6 +13,7 @@ pub mod settings;
 pub mod sizes;
 pub mod sort;
 pub mod view;
+pub mod viewmode;
 
 pub use cancel::CancelToken;
 pub use entry::{Entry, EntryKind};
@@ -25,3 +26,4 @@ pub use nav::{parent, History, RecentList, Selection, Tab, Tabs};
 pub use sizes::{DriveKind, Priority, SizeEngine, SizePolicy, SizeState};
 pub use sort::{natural_cmp, sort_entries, SortKey, SortSpec};
 pub use view::visible_indices;
+pub use viewmode::{GroupBy, ViewLevel};
