@@ -15,12 +15,15 @@
 mod util;
 
 pub mod clipboard;
+pub mod default_app;
 pub mod context_menu;
 pub mod dragdrop;
 pub mod drives;
 pub mod fileop;
 pub mod icons;
+pub mod instance;
 pub mod open;
+pub mod shortcuts;
 pub mod watch;
 
 pub use clipboard::{clipboard_get_files, clipboard_set_files};
@@ -28,7 +31,9 @@ pub use context_menu::{show_shell_menu, try_show_shell_menu};
 pub use dragdrop::{default_drop_effect, register_drop_target, start_drag, DragKeys, DragOver, DropEffect, DropResult, OnDrop, OnHover};
 pub use drives::{drive_kind, drives, system_drive, Drive};
 pub use fileop::ShellBackend;
+pub use default_app::{integration_status, set_open_folders, set_win_e, IntegrationStatus};
 pub use icons::{icon_for, IconImage};
+pub use shortcuts::{create_shortcut, ShortcutPlace};
 pub use open::{open, reveal_properties, try_open, try_reveal_properties};
 pub use watch::watch;
 
