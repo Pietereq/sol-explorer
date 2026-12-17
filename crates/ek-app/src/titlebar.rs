@@ -69,7 +69,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(2.))
-                    .child(div().mr(t.sp_half()).child(icon("layers", px(18.), t.accent)))
+                    .child(div().mr(t.sp_half()).child(gpui::img("app/eksplorator.png").size(px(20.))))
                     .child(self.nav_button("tb-back", "arrow-left", can_back, &t, cx, |ws, cx| ws.go_history(true, cx)))
                     .child(self.nav_button("tb-fwd", "arrow-right", can_fwd, &t, cx, |ws, cx| ws.go_history(false, cx)))
                     .child(self.nav_button("tb-up", "arrow-up", can_up, &t, cx, |ws, cx| ws.go_up(cx)))

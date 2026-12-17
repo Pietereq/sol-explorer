@@ -1144,6 +1144,7 @@ dependencies = [
  "chrono",
  "ek-core",
  "ek-shell",
+ "embed-resource",
  "futures",
  "gpui",
  "gpui_platform",

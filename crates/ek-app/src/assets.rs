@@ -60,10 +60,16 @@ static ICONS: &[(&str, &[u8])] = icons!(
     "x",
 );
 
+/// App icon (PNG) for in-app use: title bar, about.
+static APP_ICON: &[u8] = include_bytes!("../assets/app/eksplorator-512.png");
+
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == "app/eksplorator.png" {
+            return Ok(Some(Cow::Borrowed(APP_ICON)));
+        }
         let name = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg"));
         Ok(name.and_then(|n| ICONS.iter().find(|(k, _)| *k == n)).map(|(_, b)| Cow::Borrowed(*b)))
     }
@@ -102,6 +108,12 @@ mod tests {
             let name = &part[..part.find('"').unwrap()];
             assert!(Assets.load(&format!("icons/{name}.svg")).unwrap().is_some(), "missing icon {name}");
         }
+    }
+
+    #[test]
+    fn app_icon_is_embedded() {
+        let png = Assets.load("app/eksplorator.png").unwrap().unwrap();
+        assert_eq!(&png[1..4], b"PNG");
     }
 
     #[test]

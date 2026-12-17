@@ -1,0 +1,2 @@
+// Application icon (resource 1 = taskbar/window icon; GPUI loads it by this id).
+1 ICON "assets/app/eksplorator.ico"
