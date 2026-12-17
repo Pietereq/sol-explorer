@@ -8,6 +8,7 @@ mod icons;
 mod jobs_panel;
 mod pathbar;
 mod platform;
+mod settings_view;
 mod sidebar;
 mod text_input;
 mod theme;
