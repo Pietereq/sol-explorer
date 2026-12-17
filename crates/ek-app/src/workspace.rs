@@ -27,6 +27,8 @@ pub struct Startup {
     pub themes: Vec<Theme>,
     pub warnings: Vec<String>,
     pub dir: PathBuf,
+    /// What to open first (command line).
+    pub start: crate::cli::StartTarget,
 }
 
 impl Startup {
@@ -36,7 +38,7 @@ impl Startup {
         if settings.favorites.is_empty() {
             settings.favorites = platform::known_folders();
         }
-        Startup { settings, themes, warnings, dir }
+        Startup { settings, themes, warnings, dir, start: Default::default() }
     }
 
 
@@ -85,6 +87,8 @@ pub struct Workspace {
     pub renaming: Option<Arc<Path>>,
     pub rename_error: Option<String>,
     pending_rename: Option<PathBuf>,
+    /// (tab, item) to select once that tab's listing is done (command line `file` / `/select,`).
+    pending_select: Option<(u64, PathBuf)>,
     pub confirm: Option<Confirm>,
     pub menu: Option<ContextMenu>,
     pub dropdown: Option<crate::commandbar::Dropdown>,
@@ -128,7 +132,7 @@ impl Workspace {
             cx.subscribe_in(&filter_input, window, Self::on_filter_input),
             cx.subscribe_in(&rename_input, window, Self::on_rename_input),
         ];
-        let start = platform::home_dir();
+        let (start, select) = st.start.folder_and_selection(&platform::home_dir());
         let mut ws = Workspace {
             focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
@@ -152,6 +156,7 @@ impl Workspace {
             renaming: None,
             rename_error: None,
             pending_rename: None,
+            pending_select: None,
             confirm: None,
             menu: None,
             dropdown: None,
@@ -166,6 +171,7 @@ impl Workspace {
             _bg: Vec::new(),
         };
         let id = ws.tabs.active_tab().id;
+        ws.pending_select = select.map(|p| (id, p));
         ws.load(id, start, cx);
         ws.refresh_drives(cx);
         ws.listen_sizes(cx);
@@ -213,6 +219,31 @@ impl Workspace {
     pub fn open_tab(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let id = self.tabs.open(path.clone());
         self.load(id, path, cx);
+        cx.notify();
+    }
+
+    /// Opens what another launch asked for (single instance) in a new tab.
+    pub fn open_target(&mut self, target: &crate::cli::StartTarget, cx: &mut Context<Self>) {
+        let (dir, select) = target.folder_and_selection(&platform::home_dir());
+        if !dir.as_os_str().is_empty() {
+            self.recent.push(dir.clone());
+        }
+        let id = self.tabs.open(dir.clone());
+        self.pending_select = select.map(|p| (id, p));
+        self.load(id, dir, cx);
+        cx.notify();
+    }
+
+    /// Selects `p` in tab `tab_id` and scrolls to it (if listed).
+    fn select_path(&mut self, tab_id: u64, p: &Path, cx: &mut Context<Self>) {
+        let Some(view) = self.views.get(&tab_id) else { return };
+        let Some(ix) = view.position_of(p) else { return };
+        let Some(e) = view.entry(ix) else { return };
+        let path = e.path.clone();
+        view.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        if let Some(tab) = self.tabs.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.selection.select_only(path);
+        }
         cx.notify();
     }
 
@@ -383,6 +414,11 @@ impl Workspace {
         if done {
             if let Some(p) = self.pending_rename.take() {
                 self.begin_rename_path(&p, cx);
+            }
+            if self.pending_select.as_ref().is_some_and(|(id, _)| *id == tab_id) {
+                if let Some((_, p)) = self.pending_select.take() {
+                    self.select_path(tab_id, &p, cx);
+                }
             }
         }
     }

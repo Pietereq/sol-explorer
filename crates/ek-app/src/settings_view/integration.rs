@@ -1,0 +1,177 @@
+//! Integracja z Windows: open folders / Win+E in Eksplorator, desktop and Start shortcuts.
+//! Registry and COM work runs on its own short-lived thread; errors go to the warnings banner.
+use super::{SettingsPage, button, checkbox, disabled, heading, note, row};
+use crate::theme::Tokens;
+use ek_shell::{IntegrationStatus, ShortcutPlace};
+use gpui::{AnyElement, Context, div, prelude::*};
+use std::path::PathBuf;
+
+/// The section's state, kept in [`SettingsPage`].
+#[derive(Default)]
+pub struct State {
+    /// Last read status; None until the first read finishes.
+    status: Option<IntegrationStatus>,
+    /// A read or change is running (controls are disabled).
+    busy: bool,
+    /// The first read was started.
+    requested: bool,
+    /// Last success message (errors go to the warnings banner).
+    msg: Option<String>,
+}
+
+/// The one-line summary under the heading.
+pub fn status_line(status: Option<IntegrationStatus>, supported: bool) -> String {
+    if !supported {
+        return "Dostępne tylko w systemie Windows.".into();
+    }
+    let Some(s) = status else { return "Sprawdzanie…".into() };
+    let on = |b: bool| if b { "włączone" } else { "wyłączone" };
+    format!("Otwieranie folderów: {} · Win+E: {}", on(s.folders), on(s.win_e))
+}
+
+/// What a background job does.
+enum Job {
+    Read,
+    Folders(bool),
+    WinE(bool),
+    Shortcut(ShortcutPlace),
+}
+
+fn exe() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| format!("Nie można ustalić ścieżki programu: {e}"))
+}
+
+/// Runs `job`, then reads the status again. Returns (status, success message or error).
+fn run(job: Job) -> (IntegrationStatus, Result<Option<String>, String>) {
+    let result = match job {
+        Job::Read => Ok(None),
+        Job::Folders(on) => exe().and_then(|e| ek_shell::set_open_folders(on, &e)).map(|_| None),
+        Job::WinE(on) => exe().and_then(|e| ek_shell::set_win_e(on, &e)).map(|_| None),
+        Job::Shortcut(place) => exe()
+            .and_then(|e| ek_shell::create_shortcut(place, &e))
+            .map(|p| Some(format!("Utworzono skrót: {}", p.display()))),
+    };
+    (ek_shell::integration_status(), result)
+}
+
+impl SettingsPage {
+    fn integration_job(&mut self, job: Job, cx: &mut Context<Self>) {
+        if self.integration.busy {
+            return;
+        }
+        self.integration.busy = true;
+        self.integration.requested = true;
+        let (tx, rx) = futures::channel::oneshot::channel();
+        // Own thread: COM (shortcuts) must not change the apartment of a pool thread.
+        let spawned = std::thread::Builder::new().name("ek-integration".into()).spawn(move || {
+            let _ = tx.send(run(job));
+        });
+        if let Err(e) = spawned {
+            self.integration.busy = false;
+            self.warn(format!("Nie można uruchomić zadania: {e}"), cx);
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let out = rx.await;
+            let _ = this.update(cx, |p, cx| {
+                p.integration.busy = false;
+                match out {
+                    Ok((status, result)) => {
+                        p.integration.status = Some(status);
+                        match result {
+                            Ok(msg) => p.integration.msg = msg,
+                            Err(e) => {
+                                p.integration.msg = None;
+                                p.warn(e, cx);
+                            }
+                        }
+                    }
+                    Err(_) => p.warn("Zadanie integracji z Windows przerwane.".into(), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn warn(&mut self, text: String, cx: &mut Context<Self>) {
+        if let Some(ws) = self.ws.upgrade() {
+            ws.update(cx, |ws, cx| {
+                ws.warnings.push(text);
+                cx.notify();
+            });
+        }
+    }
+
+    pub(super) fn render_integration(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let supported = cfg!(windows);
+        if supported && !self.integration.requested {
+            self.integration_job(Job::Read, cx);
+        }
+        let st = &self.integration;
+        let status = st.status.unwrap_or_default();
+        let ready = supported && st.status.is_some() && !st.busy;
+        let mut out: Vec<AnyElement> = Vec::new();
+        out.push(heading("Integracja z Windows", t));
+        out.push(note(status_line(st.status, supported), t));
+
+        let folders = checkbox("set-int-folders", "Otwieraj foldery w Eksploratorze zamiast w Eksploratorze Windows", status.folders, t);
+        out.push(if ready {
+            let on = !status.folders;
+            folders.on_click(cx.listener(move |p, _, _, cx| p.integration_job(Job::Folders(on), cx))).into_any_element()
+        } else {
+            disabled(folders).into_any_element()
+        });
+        let win_e = checkbox("set-int-win-e", "Win+E otwiera Eksplorator", status.win_e, t);
+        out.push(if ready {
+            let on = !status.win_e;
+            win_e.on_click(cx.listener(move |p, _, _, cx| p.integration_job(Job::WinE(on), cx))).into_any_element()
+        } else {
+            disabled(win_e).into_any_element()
+        });
+        out.push(note(
+            "Zmiany dotyczą tylko Twojego konta (bez uprawnień administratora) i w każdej chwili można je cofnąć — \
+             po wyłączeniu wracają poprzednie ustawienia. Ten komputer, Kosz i Panel sterowania dalej otwierają się w Eksploratorze Windows.",
+            t,
+        ));
+
+        out.push(heading("Skróty", t));
+        let desktop = button("set-int-desktop", "Utwórz skrót na pulpicie", t);
+        let start = button("set-int-start", "Dodaj do menu Start", t);
+        let can = supported && !st.busy;
+        out.push(
+            row("Eksplorator.lnk", t)
+                .child(if can {
+                    desktop.on_click(cx.listener(|p, _, _, cx| p.integration_job(Job::Shortcut(ShortcutPlace::Desktop), cx))).into_any_element()
+                } else {
+                    disabled(desktop).into_any_element()
+                })
+                .child(if can {
+                    start.on_click(cx.listener(|p, _, _, cx| p.integration_job(Job::Shortcut(ShortcutPlace::StartMenu), cx))).into_any_element()
+                } else {
+                    disabled(start).into_any_element()
+                })
+                .into_any_element(),
+        );
+        if let Some(msg) = &st.msg {
+            out.push(note(msg.clone(), t));
+        }
+        div().flex().flex_col().gap(t.sp_half()).children(out).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_lines() {
+        assert_eq!(status_line(None, false), "Dostępne tylko w systemie Windows.");
+        assert_eq!(status_line(None, true), "Sprawdzanie…");
+        assert_eq!(
+            status_line(Some(IntegrationStatus { folders: true, win_e: false }), true),
+            "Otwieranie folderów: włączone · Win+E: wyłączone"
+        );
+    }
+}

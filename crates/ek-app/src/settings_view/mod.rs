@@ -1,9 +1,10 @@
-//! Settings page (Wygląd, Układ, Skróty, Rozmiary folderów). Opened with `ctrl-,` or the
+//! Settings page (Wygląd, Układ, Skróty, Rozmiary folderów, Integracja z Windows). Opened with `ctrl-,` or the
 //! toolbar button; it covers the toolbar and file list until closed with "×" or Esc.
 //!
 //! Every change goes straight into `Workspace::settings`/`themes`, is applied live with
 //! `Workspace::apply_settings`, and is written to disk 500 ms after the last change.
 mod appearance;
+mod integration;
 mod layout;
 mod look;
 mod shortcuts;
@@ -27,10 +28,11 @@ enum Section {
     Layout,
     Shortcuts,
     Sizes,
+    Integration,
 }
 
 impl Section {
-    const ALL: [Section; 4] = [Section::Appearance, Section::Layout, Section::Shortcuts, Section::Sizes];
+    const ALL: [Section; 5] = [Section::Appearance, Section::Layout, Section::Shortcuts, Section::Sizes, Section::Integration];
 
     fn label(self) -> &'static str {
         match self {
@@ -38,6 +40,7 @@ impl Section {
             Section::Layout => "Układ",
             Section::Shortcuts => "Skróty",
             Section::Sizes => "Rozmiary folderów",
+            Section::Integration => "Integracja z Windows",
         }
     }
 }
@@ -72,6 +75,8 @@ pub struct SettingsPage {
     path_input: Entity<TextInput>,
     path_msg: Option<String>,
     save_task: Option<Task<()>>,
+    /// "Integracja z Windows" section state.
+    integration: integration::State,
     _subs: Vec<Subscription>,
 }
 
@@ -121,6 +126,7 @@ impl SettingsPage {
             path_input,
             path_msg: None,
             save_task: None,
+            integration: Default::default(),
             _subs: subs,
         };
         page.sync_inputs(theme, cx);
@@ -297,6 +303,7 @@ impl Render for SettingsPage {
             Section::Layout => self.render_layout(&settings, &t, cx),
             Section::Shortcuts => self.render_shortcuts(&settings, &t, cx),
             Section::Sizes => self.render_sizes(&settings, &current_dir, &t, cx),
+            Section::Integration => self.render_integration(&t, cx),
         };
         div()
             .id("settings-page")
