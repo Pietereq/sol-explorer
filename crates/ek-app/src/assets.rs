@@ -95,6 +95,7 @@ mod tests {
             include_str!("jobs_panel.rs"),
             include_str!("settings_view/look.rs"),
             include_str!("settings_view/appearance.rs"),
+            include_str!("views.rs"),
         ]
         .join("\n");
         // icon("name", ...) call sites

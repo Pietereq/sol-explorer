@@ -299,7 +299,9 @@ impl Workspace {
                 .child(item("m-refresh", "Odśwież").on_click(cx.listener(|ws, _, _, cx| {
                     ws.menu = None;
                     ws.refresh(cx)
-                })));
+                })))
+                .child(sep())
+                .children(self.render_view_menu_items(f32::from(pos.x) > f32::from(window.viewport_size().width) - 460., &t, cx));
         }
         let props: Vec<PathBuf> = if has_sel { paths.clone() } else { vec![self.current_dir()] };
         let shell_paths = props.clone();
