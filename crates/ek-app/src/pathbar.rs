@@ -5,7 +5,7 @@ use ek_core::settings::ToolbarButton as B;
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
 use std::path::{Component, PathBuf};
 
-fn glyph(b: B) -> (&'static str, &'static str) {
+pub fn glyph(b: B) -> (&'static str, &'static str) {
     match b {
         B::Back => ("←", "Wstecz"),
         B::Forward => ("→", "Dalej"),
@@ -85,7 +85,7 @@ impl Workspace {
                     B::Rename => ws.begin_rename(window, cx),
                     B::Delete => ws.delete(false, cx),
                     B::ToggleHidden => ws.toggle_hidden(cx),
-                    B::Settings => ws.open_settings_file(cx),
+                    B::Settings => ws.toggle_settings(window, cx),
                 }
                 cx.notify();
             }))

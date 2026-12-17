@@ -89,6 +89,13 @@ pub struct Workspace {
     pending_rename: Option<PathBuf>,
     pub confirm: Option<Confirm>,
     pub menu: Option<ContextMenu>,
+    /// The settings page, shown instead of the toolbar and file list while open.
+    pub settings_page: Option<Entity<crate::settings_view::SettingsPage>>,
+    /// Edits made on the settings page that the debounced save hasn't written yet.
+    /// While set, the file watcher doesn't reload settings (it would undo those edits).
+    pub settings_dirty: bool,
+    /// User themes edited on the settings page and not yet written.
+    pub dirty_themes: Vec<String>,
     type_buffer: (String, Instant),
     _subs: Vec<Subscription>,
     _bg: Vec<Task<()>>,
@@ -110,6 +117,9 @@ impl Workspace {
         let subs = vec![
             cx.on_app_quit(|ws: &mut Workspace, _| {
                 ws.save_size_cache();
+                if ws.settings_dirty || !ws.dirty_themes.is_empty() {
+                    ws.persist_settings();
+                }
                 async {}
             }),
             cx.subscribe_in(&path_input, window, Self::on_path_input),
@@ -142,6 +152,9 @@ impl Workspace {
             pending_rename: None,
             confirm: None,
             menu: None,
+            settings_page: None,
+            settings_dirty: false,
+            dirty_themes: Vec::new(),
             type_buffer: (String::new(), Instant::now()),
             _subs: subs,
             _bg: Vec::new(),
@@ -772,6 +785,9 @@ impl Workspace {
             while rx.next().await.is_some() {
                 while let Ok(()) = rx.try_recv() {}
                 let ok = this.update(cx, |ws, cx| {
+                    if ws.settings_dirty || !ws.dirty_themes.is_empty() {
+                        return;
+                    }
                     let (mut s, themes, warnings) = settings::load(&ws.settings_dir);
                     if s.favorites.is_empty() {
                         s.favorites = platform::known_folders();
@@ -846,7 +862,7 @@ impl Workspace {
                 cx.notify()
             }))
             .on_action(cx.listener(|ws, _: &ToggleHidden, _, cx| ws.toggle_hidden(cx)))
-            .on_action(cx.listener(|ws, _: &OpenSettings, _, cx| ws.open_settings_file(cx)))
+            .on_action(cx.listener(|ws, _: &OpenSettings, w, cx| ws.toggle_settings(w, cx)))
             .on_action(cx.listener(|ws, _: &ComputeSizes, _, cx| {
                 let mut paths = ws.selected_paths();
                 if paths.is_empty() {
@@ -904,8 +920,8 @@ impl Workspace {
         self.tabs.active_tab_mut().selection.select_only(Arc::from(cur.as_path()));
     }
 
+    /// "Otwórz plik ustawień" link on the settings page: opens settings.toml in the editor.
     pub fn open_settings_file(&mut self, cx: &mut Context<Self>) {
-        // The settings page (Task 11) replaces this; until then open the TOML file.
         let f = self.settings_dir.join(settings::SETTINGS_FILE);
         if !f.exists() {
             self.save_settings();
@@ -962,15 +978,14 @@ impl Render for Workspace {
         let t = tokens(cx).clone();
         let layout = self.settings.layout.clone();
         let sidebar = if layout.sidebar_visible { Some(self.render_sidebar(window, cx).into_any_element()) } else { None };
-        let main = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .child(self.render_toolbar(window, cx))
-            .child(self.render_file_list(window, cx))
-            .when(layout.status_bar, |d| d.child(self.render_status(cx)));
+        let main = div().flex().flex_col().flex_1().min_w_0().h_full();
+        let main = match self.settings_page.clone() {
+            Some(page) => main.child(page),
+            None => main
+                .child(self.render_toolbar(window, cx))
+                .child(self.render_file_list(window, cx))
+                .when(layout.status_bar, |d| d.child(self.render_status(cx))),
+        };
         let mut row = div().flex().flex_row().size_full();
         row = match (sidebar, layout.sidebar_side) {
             (Some(s), ek_core::settings::Side::Left) => row.child(s).child(main),
@@ -1001,6 +1016,17 @@ impl Render for Workspace {
             .children(self.render_warnings(cx))
             .children(self.render_confirm(cx))
             .children(self.render_menu(window, cx));
+        if self.settings_open() {
+            // File actions must not act on the hidden list; ctrl-, closes the page, except
+            // while a shortcut is being recorded (then the keystroke goes to the recorder).
+            return root.on_action(cx.listener(|ws, _: &OpenSettings, w, cx| {
+                if ws.settings_capturing(cx) {
+                    cx.propagate();
+                } else {
+                    ws.close_settings(w, cx);
+                }
+            }));
+        }
         self.register_actions(root, cx)
     }
 }
