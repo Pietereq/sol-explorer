@@ -313,7 +313,9 @@ impl Workspace {
             .child(item("m-shell", "Więcej opcji Windows…").on_click(cx.listener(move |ws, _, _, cx| {
                 ws.menu = None;
                 if let Some(h) = hwnd {
-                    ek_shell::show_shell_menu(h, &shell_paths, screen);
+                    // Modal menu loop: run it from the main loop, not inside this click dispatch.
+                    let paths = shell_paths.clone();
+                    cx.spawn(async move |_, _| ek_shell::show_shell_menu(h, &paths, screen)).detach();
                 }
                 cx.notify()
             })));

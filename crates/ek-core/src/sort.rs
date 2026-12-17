@@ -57,7 +57,19 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 /// Stable sort; ties are broken by natural name order. Directories use
 /// `dir_sizes` for their size (unknown = 0).
 pub fn sort_entries(entries: &mut [Entry], spec: SortSpec, dir_sizes: &dyn Fn(&Path) -> Option<u64>) {
-    let size_of = |e: &Entry| if e.is_dir() { dir_sizes(&e.path).unwrap_or(0) } else { e.size };
+    // Snapshot sizes first: folder sizes change while sorting (background scans), and a
+    // comparator that is not a total order can make `sort_by` panic.
+    let sizes: Option<std::collections::HashMap<*const Path, u64>> = (spec.key == SortKey::Size).then(|| {
+        entries
+            .iter()
+            .filter(|e| e.is_dir())
+            .map(|e| (std::sync::Arc::as_ptr(&e.path), dir_sizes(&e.path).unwrap_or(0)))
+            .collect()
+    });
+    let size_of = |e: &Entry| match &sizes {
+        Some(m) if e.is_dir() => m.get(&std::sync::Arc::as_ptr(&e.path)).copied().unwrap_or(0),
+        _ => e.size,
+    };
     entries.sort_by(|a, b| {
         if spec.dirs_first {
             let g = b.is_dir().cmp(&a.is_dir());
@@ -133,6 +145,22 @@ pub(crate) mod tests {
         let sizes = |p: &Path| if p.ends_with("d") { Some(500) } else { None };
         sort_entries(&mut v, spec, &sizes);
         assert_eq!(names(&v), ["unknown", "small", "d", "big"]);
+    }
+
+    #[test]
+    fn dir_sizes_queried_once_per_dir() {
+        // Sizes change while a sort runs (background workers); the comparator must see
+        // one snapshot, otherwise sort_by can panic on a non-total order.
+        use std::cell::Cell;
+        let calls = Cell::new(0u32);
+        let mut v: Vec<Entry> = (0..200).map(|i| e(&format!("d{i}"), EntryKind::Dir, 0)).collect();
+        let spec = SortSpec { key: SortKey::Size, ascending: true, dirs_first: true };
+        let sizes = |_: &Path| {
+            calls.set(calls.get() + 1);
+            Some(calls.get() as u64 % 7)
+        };
+        sort_entries(&mut v, spec, &sizes);
+        assert_eq!(calls.get(), 200);
     }
 
     #[test]

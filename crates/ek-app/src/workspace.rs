@@ -143,7 +143,7 @@ impl Workspace {
             jobs,
             job_list: Vec::new(),
             recent: RecentList::new(),
-            drives: platform::drives(),
+            drives: Vec::new(),
             path_input,
             filter_input,
             rename_input,
@@ -163,6 +163,7 @@ impl Workspace {
         };
         let id = ws.tabs.active_tab().id;
         ws.load(id, start, cx);
+        ws.refresh_drives(cx);
         ws.listen_sizes(cx);
         ws.listen_jobs(cx);
         ws.watch_settings(cx);
@@ -227,23 +228,60 @@ impl Workspace {
 
     // ---------- loading ----------
 
+    /// Open `dir` in tab `tab_id` (navigation): fresh view, folder watcher, listing.
     pub fn load(&mut self, tab_id: u64, dir: PathBuf, cx: &mut Context<Self>) {
-        // Leaving a folder: its visible-priority size scans no longer matter.
-        self.sizes.cancel_below(Priority::Visible);
+        // Leaving a folder: drop its pending size scans so the new folder's come first.
+        if tab_id == self.active_id() {
+            self.sizes.cancel_all();
+        }
         let mut view = FolderView::new(dir.clone());
         if view.is_this_pc() {
-            self.drives = platform::drives();
             view.all = drive_entries(&self.drives);
-            view.loading = false;
             self.views.insert(tab_id, view);
             self.recompute(tab_id, cx);
+            self.refresh_drives(cx);
             return;
         }
+        // Live refresh on changes.
+        let wc = CancelToken::new();
+        view.watch_cancel = Some(wc.clone());
+        let (wtx, mut wrx) = mpsc::unbounded::<()>();
+        ek_shell::watch(&dir, wc, move || {
+            let _ = wtx.unbounded_send(());
+        });
+        self._bg.retain(|t| !t.is_ready());
+        let watched = dir.clone();
+        self._bg.push(cx.spawn(async move |this, cx| {
+            while wrx.next().await.is_some() {
+                while let Ok(()) = wrx.try_recv() {}
+                let ok = this.update(cx, |ws, cx| {
+                    // Only this folder's (and its ancestors') totals changed.
+                    ws.sizes.invalidate_shallow(&watched);
+                    ws.reload_dir(&watched, cx);
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        }));
+        self.views.insert(tab_id, view);
+        self.start_listing(tab_id, dir, false, cx);
+        cx.notify();
+    }
+
+    /// List `dir` on a background thread. With `refresh`, entries go to `staging` and replace
+    /// the current list only when the listing is complete.
+    fn start_listing(&mut self, tab_id: u64, dir: PathBuf, refresh: bool, cx: &mut Context<Self>) {
+        let Some(view) = self.views.get_mut(&tab_id) else { return };
+        view.cancel.cancel();
+        view.cancel = CancelToken::new();
+        view.staging = refresh.then(Vec::new);
+        view.error = None;
+        view.loading = !refresh;
         let (tx, mut rx) = mpsc::unbounded::<ListEvent>();
         let cancel = view.cancel.clone();
-        let d = dir.clone();
         std::thread::spawn(move || {
-            list_dir(&d, 2048, &cancel, &mut |ev| {
+            list_dir(&dir, 2048, &cancel, &mut |ev| {
                 let _ = tx.unbounded_send(ev);
             })
         });
@@ -258,39 +296,35 @@ impl Workspace {
                 }
             }
         }));
-        // Live refresh on changes.
-        let wc = CancelToken::new();
-        view.watch_cancel = Some(wc.clone());
-        let (wtx, mut wrx) = mpsc::unbounded::<()>();
-        ek_shell::watch(&dir, wc, move || {
-            let _ = wtx.unbounded_send(());
-        });
-        self._bg.retain(|t| !t.is_ready());
-        let watched = dir.clone();
-        self._bg.push(cx.spawn(async move |this, cx| {
-            while wrx.next().await.is_some() {
-                while let Ok(()) = wrx.try_recv() {}
-                let ok = this.update(cx, |ws, cx| {
-                    ws.sizes.invalidate(&watched);
-                    ws.reload_dir(&watched, cx);
-                });
-                if ok.is_err() {
-                    break;
-                }
-            }
-        }));
-        self.views.insert(tab_id, view);
-        cx.notify();
     }
 
-    /// Reload every open tab showing `dir`, keeping selection and scroll.
+    /// Re-read the drive list off the UI thread (offline network drives can block for long).
+    pub fn refresh_drives(&mut self, cx: &mut Context<Self>) {
+        let task = cx.background_spawn(async { platform::drives() });
+        self._bg.push(cx.spawn(async move |this, cx| {
+            let drives = task.await;
+            let _ = this.update(cx, |ws, cx| {
+                ws.drives = drives;
+                let ids: Vec<u64> = ws.views.iter().filter(|(_, v)| v.is_this_pc()).map(|(id, _)| *id).collect();
+                for id in ids {
+                    if let Some(v) = ws.views.get_mut(&id) {
+                        v.all = drive_entries(&ws.drives);
+                    }
+                    ws.recompute(id, cx);
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Reload every open tab showing `dir`, keeping the current list (and scroll) until done.
     pub fn reload_dir(&mut self, dir: &Path, cx: &mut Context<Self>) {
         let ids: Vec<u64> = self.views.iter().filter(|(_, v)| v.dir == dir).map(|(id, _)| *id).collect();
         for id in ids {
-            let scroll = self.views.get(&id).map(|v| v.scroll.clone());
-            self.load(id, dir.to_path_buf(), cx);
-            if let (Some(v), Some(s)) = (self.views.get_mut(&id), scroll) {
-                v.scroll = s;
+            if dir.as_os_str().is_empty() {
+                self.refresh_drives(cx);
+            } else {
+                self.start_listing(id, dir.to_path_buf(), true, cx);
             }
         }
     }
@@ -304,9 +338,13 @@ impl Workspace {
     fn apply_list(&mut self, tab_id: u64, events: Vec<ListEvent>, cx: &mut Context<Self>) {
         let Some(view) = self.views.get_mut(&tab_id) else { return };
         let mut done = false;
+        let refreshing = view.staging.is_some();
         for ev in events {
             match ev {
-                ListEvent::Batch(mut b) => view.all.append(&mut b),
+                ListEvent::Batch(mut b) => match view.staging.as_mut() {
+                    Some(st) => st.append(&mut b),
+                    None => view.all.append(&mut b),
+                },
                 ListEvent::Done { .. } => done = true,
                 ListEvent::Error(e) => {
                     view.error = Some(e);
@@ -316,6 +354,13 @@ impl Workspace {
         }
         if done {
             view.loading = false;
+            if let Some(st) = view.staging.take() {
+                if view.error.is_none() {
+                    view.all = st;
+                }
+            }
+        } else if refreshing {
+            return; // keep showing the old list until the refresh is complete
         }
         // Small folders: sort every batch; large ones only when finished.
         if done || view.all.len() <= 5000 {
@@ -443,7 +488,7 @@ impl Workspace {
         if e.is_dir() {
             self.navigate(e.path.to_path_buf(), cx);
         } else {
-            ek_shell::open(&e.path);
+            open_bg(e.path.to_path_buf(), cx);
         }
     }
 
@@ -562,6 +607,9 @@ impl Workspace {
     }
 
     pub fn copy(&mut self, cut: bool) {
+        if is_this_pc(self) {
+            return;
+        }
         let paths = self.selected_paths();
         if !paths.is_empty() {
             if let Err(e) = ek_shell::clipboard_set_files(&paths, cut) {
@@ -575,18 +623,27 @@ impl Workspace {
         if dest.as_os_str().is_empty() {
             return;
         }
-        let Some((paths, cut)) = ek_shell::clipboard_get_files() else { return };
-        if paths.is_empty() {
-            return;
-        }
-        let n = paths.len();
-        let kind = if cut { OpKind::Move } else { OpKind::Copy };
-        let label = format!("{} {} elem.", if cut { "Przenoszenie" } else { "Kopiowanie" }, n);
-        self.submit(Op { kind, sources: paths, dest: Some(dest) }, label);
-        cx.notify();
+        // GetClipboardData may wait on the source app's delayed rendering.
+        let read = cx.background_spawn(async { ek_shell::clipboard_get_files() });
+        self._bg.push(cx.spawn(async move |this, cx| {
+            let Some((paths, cut)) = read.await else { return };
+            if paths.is_empty() {
+                return;
+            }
+            let _ = this.update(cx, |ws, cx| {
+                let n = paths.len();
+                let kind = if cut { OpKind::Move } else { OpKind::Copy };
+                let label = format!("{} {} {}", if cut { "Przenoszenie" } else { "Kopiowanie" }, n, elements(n));
+                ws.submit(Op { kind, sources: paths, dest: Some(dest) }, label);
+                cx.notify();
+            });
+        }));
     }
 
     pub fn delete(&mut self, permanent: bool, cx: &mut Context<Self>) {
+        if is_this_pc(self) {
+            return;
+        }
         let paths = self.selected_paths();
         if paths.is_empty() {
             return;
@@ -631,6 +688,9 @@ impl Workspace {
     }
 
     pub fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if is_this_pc(self) {
+            return;
+        }
         let Some(p) = self.selected_paths().pop() else { return };
         self.begin_rename_path(&p, cx);
         self.rename_input.read(cx).focus_handle(cx).focus(window, cx);
@@ -698,17 +758,32 @@ impl Workspace {
     fn on_path_input(&mut self, _: &Entity<TextInput>, ev: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             InputEvent::Submit(t) => {
-                let raw = t.trim().trim_matches('"');
-                let p = if raw.eq_ignore_ascii_case("ten komputer") { PathBuf::new() } else { expand(raw) };
-                if p.as_os_str().is_empty() || p.is_dir() {
-                    self.navigate(p, cx);
-                    self.list_focus.focus(window, cx);
-                } else if p.is_file() {
-                    ek_shell::open(&p);
-                } else {
-                    self.warnings.push(format!("Nie znaleziono: {raw}"));
-                }
+                let raw = t.trim().trim_matches('"').to_string();
                 self.path_editing = false;
+                self.list_focus.focus(window, cx);
+                if raw.eq_ignore_ascii_case("ten komputer") {
+                    self.navigate(PathBuf::new(), cx);
+                    return;
+                }
+                let p = expand(&raw);
+                // is_dir on an unreachable share can block for the SMB timeout.
+                let probe = cx.background_spawn({
+                    let p = p.clone();
+                    async move { (p.is_dir(), p.is_file()) }
+                });
+                self._bg.push(cx.spawn(async move |this, cx| {
+                    let (is_dir, is_file) = probe.await;
+                    let _ = this.update(cx, |ws, cx| {
+                        if is_dir {
+                            ws.navigate(p, cx);
+                        } else if is_file {
+                            open_bg(p, cx);
+                        } else {
+                            ws.warnings.push(format!("Nie znaleziono: {raw}"));
+                        }
+                        cx.notify();
+                    });
+                }));
                 cx.notify();
             }
             InputEvent::Cancel => {
@@ -806,15 +881,25 @@ impl Workspace {
                     if ws.settings_dirty || !ws.dirty_themes.is_empty() {
                         return;
                     }
-                    let (mut s, themes, warnings) = settings::load(&ws.settings_dir);
-                    if s.favorites.is_empty() {
-                        s.favorites = platform::known_folders();
-                    }
-                    if s != ws.settings || themes != ws.themes {
-                        ws.settings = s;
-                        ws.themes = themes;
-                        ws.warnings.extend(warnings);
-                        ws.apply_settings(cx);
+                    match settings::reload(&ws.settings_dir) {
+                        Ok((mut s, themes, warnings)) => {
+                            if s.favorites.is_empty() {
+                                s.favorites = platform::known_folders();
+                            }
+                            if s != ws.settings || themes != ws.themes {
+                                ws.settings = s;
+                                ws.themes = themes;
+                                ws.warnings.extend(warnings);
+                                ws.apply_settings(cx);
+                            }
+                        }
+                        // Mid-edit or typo: keep current settings, leave the file alone.
+                        Err(e) => {
+                            if ws.warnings.last() != Some(&e) {
+                                ws.warnings.push(e);
+                            }
+                            cx.notify();
+                        }
                     }
                 });
                 if ok.is_err() {
@@ -905,7 +990,7 @@ impl Workspace {
                     ws.open_entry(one, cx);
                 } else {
                     for e in entries.iter().filter(|e| !e.is_dir()) {
-                        ek_shell::open(&e.path);
+                        open_bg(e.path.to_path_buf(), cx);
                     }
                 }
             }))
@@ -944,9 +1029,19 @@ impl Workspace {
         if !f.exists() {
             self.save_settings();
         }
-        ek_shell::open(&f);
+        open_bg(f, cx);
         cx.notify();
     }
+}
+
+/// `ShellExecuteEx` can block (slow share, slow handler): never on the UI thread.
+pub fn open_bg(path: PathBuf, cx: &mut App) {
+    cx.background_spawn(async move { ek_shell::open(&path) }).detach();
+}
+
+/// True when the active tab shows "Ten komputer" (drive entries must not be deleted/renamed/cut).
+fn is_this_pc(ws: &Workspace) -> bool {
+    ws.active_view().is_some_and(|v| v.is_this_pc())
 }
 
 pub fn elements(n: usize) -> &'static str {

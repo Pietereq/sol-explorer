@@ -84,6 +84,19 @@ const HEADER: &str = "# Ustawienia Eksploratora. Brakujące pola przyjmują wart
 
 /// Loads settings and all themes (bundled + `dir/themes/*.toml`) from `dir`.
 /// Never fails; problems are returned as human-readable warnings.
+/// Live re-read after a file change: never renames, rewrites or backs up anything.
+/// A file that does not parse (e.g. mid-edit) is reported as `Err` and the caller keeps its settings.
+pub fn reload(dir: &Path) -> Result<(Settings, Vec<Theme>, Vec<String>), String> {
+    let file = dir.join(SETTINGS_FILE);
+    let src = fs::read_to_string(&file).map_err(|e| format!("Nie można odczytać {}: {e}", file.display()))?;
+    let mut s: Settings = toml::from_str(&src)
+        .map_err(|e| format!("Błąd w pliku ustawień ({}), zmiany nie zostały zastosowane.", e.message()))?;
+    s.sanitize();
+    let mut warnings = Vec::new();
+    let themes = load_themes(dir, &mut warnings);
+    Ok((s, themes, warnings))
+}
+
 pub fn load(dir: &Path) -> (Settings, Vec<Theme>, Vec<String>) {
     let mut warnings = Vec::new();
     let file = dir.join(SETTINGS_FILE);
@@ -272,6 +285,26 @@ fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn reload_never_touches_a_broken_file() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join(SETTINGS_FILE);
+        std::fs::write(&f, "show_hidden = \"yes").unwrap(); // half-typed edit
+        let r = reload(d.path());
+        assert!(r.is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "show_hidden = \"yes");
+        assert!(!d.path().join(BACKUP_FILE).exists());
+    }
+
+    #[test]
+    fn reload_reads_a_valid_file() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join(SETTINGS_FILE), "show_hidden = true").unwrap();
+        let (s, themes, _) = reload(d.path()).unwrap();
+        assert!(s.show_hidden);
+        assert_eq!(themes.len(), 3);
+    }
     use super::*;
     use std::fs;
 

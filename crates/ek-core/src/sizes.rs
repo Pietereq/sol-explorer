@@ -407,6 +407,31 @@ impl SizeEngine {
 
     /// Drops queued work and cancels running work with priority strictly
     /// below `priority`. Cancelled folders go back to `Pending`.
+    /// Forget `path` and its ancestors only (its contents changed); subfolder totals stay.
+    pub fn invalidate_shallow(&self, path: &Path) {
+        let mut st = self.inner.lock();
+        for a in path.ancestors() {
+            if st.cache.remove(a).is_some() {
+                self.inner.emit(a, SizeState::Pending);
+            }
+        }
+        for r in st.running.iter_mut() {
+            if path.starts_with(&r.root) {
+                r.dirty = true;
+            }
+        }
+    }
+
+    /// Drop every queued scan and cancel running ones (e.g. when leaving a folder).
+    pub fn cancel_all(&self) {
+        let mut st = self.inner.lock();
+        st.queued.clear();
+        st.queue.clear();
+        for r in st.running.iter() {
+            r.cancel.cancel();
+        }
+    }
+
     pub fn cancel_below(&self, priority: Priority) {
         let mut st = self.inner.lock();
         st.queued.retain(|_, (p, _)| *p >= priority);
@@ -753,6 +778,29 @@ mod tests {
         e.invalidate(&t.path().join("sub").join("x"));
         assert_eq!(e.state(t.path()), SizeState::Pending);
         assert_eq!(e.state(&t.path().join("sub")), SizeState::Pending);
+    }
+
+    #[test]
+    fn invalidate_shallow_keeps_subfolder_totals() {
+        // A change inside a folder (watcher event) changes that folder's and its ancestors'
+        // totals, but not the totals of its untouched subfolders.
+        let t = nested();
+        let e = SizeEngine::new(1);
+        e.request(vec![t.path().to_path_buf()], Priority::Visible);
+        wait_final(&e, t.path());
+        e.invalidate_shallow(t.path());
+        assert_eq!(e.state(t.path()), SizeState::Pending);
+        assert_eq!(e.state(&t.path().join("sub")), SizeState::Done(30));
+    }
+
+    #[test]
+    fn cancel_all_drops_queued_visible_work() {
+        let e = SizeEngine::new(1);
+        let dirs: Vec<PathBuf> = (0..50).map(|i| PathBuf::from(format!("/nonexistent-ek/{i}"))).collect();
+        e.request(dirs.clone(), Priority::Visible);
+        e.cancel_all();
+        let st = e.inner.lock();
+        assert!(st.queue.is_empty() && st.queued.is_empty());
     }
 
     #[test]

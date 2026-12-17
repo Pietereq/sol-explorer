@@ -7,6 +7,8 @@ use std::sync::Arc;
 pub struct FolderView {
     pub dir: PathBuf,
     pub all: Vec<Entry>,
+    /// A refresh lists into here; it replaces `all` only when complete (no flicker, scroll kept).
+    pub staging: Option<Vec<Entry>>,
     pub visible: Vec<usize>,
     pub loading: bool,
     pub error: Option<String>,
@@ -22,6 +24,7 @@ impl FolderView {
         Self {
             dir,
             all: Vec::new(),
+            staging: None,
             visible: Vec::new(),
             loading: true,
             error: None,
