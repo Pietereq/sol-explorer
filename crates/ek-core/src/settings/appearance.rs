@@ -123,13 +123,118 @@ pub fn readable_on(bg: Rgba) -> Rgba {
     if contrast(dark, bg) >= contrast(light, bg) { dark } else { light }
 }
 
-/// The theme the UI paints with: mode → base theme, then accent, selection and backdrop applied.
-pub fn effective_theme(themes: &[Theme], manual_theme: &str, a: &Appearance, system_dark: bool) -> Theme {
-    let name = match a.mode {
-        Mode::Manual => manual_theme,
+/// The three "Tryb" cards of the settings page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModeChoice {
+    Light,
+    Dark,
+    System,
+}
+
+/// Which mode card is active; `manual_is_dark` = the manual theme has a dark background.
+pub fn mode_choice(a: &Appearance, manual_is_dark: bool) -> ModeChoice {
+    match a.mode {
+        Mode::System => ModeChoice::System,
+        Mode::Manual if manual_is_dark => ModeChoice::Dark,
+        Mode::Manual => ModeChoice::Light,
+    }
+}
+
+/// Light/Dark = manual mode showing the remembered light/dark theme; System = follow Windows
+/// (the manual theme is kept for a later switch back).
+pub fn set_mode_choice(theme: &mut String, a: &mut Appearance, c: ModeChoice) {
+    match c {
+        ModeChoice::Light => {
+            a.mode = Mode::Manual;
+            *theme = a.light_theme.clone();
+        }
+        ModeChoice::Dark => {
+            a.mode = Mode::Manual;
+            *theme = a.dark_theme.clone();
+        }
+        ModeChoice::System => a.mode = Mode::System,
+    }
+}
+
+/// A click in the theme gallery: it becomes the light or dark choice (by `is_dark`), and in
+/// manual mode it is also shown right away.
+pub fn pick_theme(theme: &mut String, a: &mut Appearance, name: &str, is_dark: bool) {
+    if is_dark {
+        a.dark_theme = name.to_string();
+    } else {
+        a.light_theme = name.to_string();
+    }
+    if a.mode == Mode::Manual {
+        *theme = name.to_string();
+    }
+}
+
+/// Whether a gallery card gets the "chosen" ring: the manual theme, or in system mode the
+/// light/dark choice of its group.
+pub fn theme_is_picked(theme: &str, a: &Appearance, name: &str, is_dark: bool) -> bool {
+    match a.mode {
+        Mode::Manual => theme == name,
+        Mode::System if is_dark => a.dark_theme == name,
+        Mode::System => a.light_theme == name,
+    }
+}
+
+/// Name of the theme the window is based on right now (before accent/backdrop).
+pub fn base_theme_name<'a>(theme: &'a str, a: &'a Appearance, system_dark: bool) -> &'a str {
+    match a.mode {
+        Mode::Manual => theme,
         Mode::System if system_dark => &a.dark_theme,
         Mode::System => &a.light_theme,
-    };
+    }
+}
+
+/// Replaces the theme the window is based on right now (e.g. with an edited user copy).
+pub fn set_base_theme(theme: &mut String, a: &mut Appearance, system_dark: bool, name: &str) {
+    match a.mode {
+        Mode::Manual => *theme = name.to_string(),
+        Mode::System if system_dark => a.dark_theme = name.to_string(),
+        Mode::System => a.light_theme = name.to_string(),
+    }
+}
+
+/// Which accent dot is selected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccentChoice {
+    /// No override: the theme's own accent.
+    FromTheme,
+    /// Index into `ACCENTS`.
+    Preset(usize),
+    Custom(Rgba),
+}
+
+pub fn accent_choice(accent: Option<Rgba>) -> AccentChoice {
+    let Some(c) = accent else { return AccentChoice::FromTheme };
+    let rgb = c.0 | 0xff;
+    match ACCENTS.iter().position(|&(_, p)| p | 0xff == rgb) {
+        Some(i) => AccentChoice::Preset(i),
+        None => AccentChoice::Custom(c),
+    }
+}
+
+pub const OPACITY_MIN: i32 = 40;
+pub const OPACITY_MAX: i32 = 100;
+
+/// Surface opacity as a whole percent, clamped; non-finite → the default.
+pub fn opacity_percent(v: f32) -> i32 {
+    let v = if v.is_finite() { v } else { Appearance::default().surface_opacity };
+    ((v * 100.0).round() as i32).clamp(OPACITY_MIN, OPACITY_MAX)
+}
+
+/// "Krycie powierzchni" stepper: moves by `delta` percent and snaps to multiples of 5.
+pub fn step_opacity(v: f32, delta: i32) -> f32 {
+    let p = opacity_percent(v) + delta;
+    let snapped = if delta > 0 { p - p.rem_euclid(5) } else if delta < 0 { p + (5 - p.rem_euclid(5)) % 5 } else { p };
+    snapped.clamp(OPACITY_MIN, OPACITY_MAX) as f32 / 100.0
+}
+
+/// The theme the UI paints with: mode → base theme, then accent, selection and backdrop applied.
+pub fn effective_theme(themes: &[Theme], manual_theme: &str, a: &Appearance, system_dark: bool) -> Theme {
+    let name = base_theme_name(manual_theme, a, system_dark);
     let mut t = find_theme(themes, name).clone();
     let c = &mut t.colors;
     if let Some(acc) = a.accent {
@@ -231,6 +336,110 @@ mod tests {
         let themes = bundled_themes();
         let get = |n: &str| themes.iter().find(|t| t.name == n).unwrap().is_dark();
         assert!(get("Noc") && get("Grafit") && !get("Dzień"));
+    }
+
+    fn manual(theme: &str) -> (String, Appearance) {
+        (theme.to_string(), Appearance { light_theme: "Papier".into(), dark_theme: "Grafit".into(), ..Appearance::default() })
+    }
+
+    #[test]
+    fn mode_cards_reflect_mode_and_manual_theme_darkness() {
+        let (_, a) = manual("Noc");
+        assert_eq!(mode_choice(&a, true), ModeChoice::Dark);
+        assert_eq!(mode_choice(&a, false), ModeChoice::Light);
+        let s = Appearance { mode: Mode::System, ..a };
+        assert_eq!(mode_choice(&s, true), ModeChoice::System);
+        assert_eq!(mode_choice(&s, false), ModeChoice::System);
+    }
+
+    #[test]
+    fn choosing_a_mode_card() {
+        let (mut theme, mut a) = manual("Noc");
+        set_mode_choice(&mut theme, &mut a, ModeChoice::Light);
+        assert_eq!((theme.as_str(), a.mode), ("Papier", Mode::Manual));
+        set_mode_choice(&mut theme, &mut a, ModeChoice::Dark);
+        assert_eq!((theme.as_str(), a.mode), ("Grafit", Mode::Manual));
+        set_mode_choice(&mut theme, &mut a, ModeChoice::System);
+        assert_eq!(a.mode, Mode::System);
+        // the manual theme is kept for when the user goes back to manual
+        assert_eq!(theme, "Grafit");
+        set_mode_choice(&mut theme, &mut a, ModeChoice::Light);
+        assert_eq!((theme.as_str(), a.mode), ("Papier", Mode::Manual));
+    }
+
+    #[test]
+    fn gallery_pick_in_system_mode_sets_only_the_matching_slot() {
+        let (mut theme, mut a) = manual("Noc");
+        a.mode = Mode::System;
+        pick_theme(&mut theme, &mut a, "Las", true);
+        assert_eq!((theme.as_str(), a.dark_theme.as_str(), a.light_theme.as_str()), ("Noc", "Las", "Papier"));
+        pick_theme(&mut theme, &mut a, "Mgła", false);
+        assert_eq!((theme.as_str(), a.dark_theme.as_str(), a.light_theme.as_str()), ("Noc", "Las", "Mgła"));
+        assert_eq!(a.mode, Mode::System);
+    }
+
+    #[test]
+    fn gallery_pick_in_manual_mode_shows_the_theme_and_remembers_it_for_its_kind() {
+        let (mut theme, mut a) = manual("Noc");
+        pick_theme(&mut theme, &mut a, "Las", true);
+        assert_eq!((theme.as_str(), a.dark_theme.as_str(), a.light_theme.as_str()), ("Las", "Las", "Papier"));
+        // a light theme while dark is shown switches to it (mode card follows to "Jasny")
+        pick_theme(&mut theme, &mut a, "Mgła", false);
+        assert_eq!((theme.as_str(), a.dark_theme.as_str(), a.light_theme.as_str()), ("Mgła", "Las", "Mgła"));
+        assert_eq!(a.mode, Mode::Manual);
+    }
+
+    #[test]
+    fn gallery_marks_the_picked_themes() {
+        let (theme, a) = manual("Noc");
+        assert!(theme_is_picked(&theme, &a, "Noc", true));
+        assert!(!theme_is_picked(&theme, &a, "Grafit", true));
+        assert!(!theme_is_picked(&theme, &a, "Papier", false));
+        let s = Appearance { mode: Mode::System, ..a };
+        assert!(theme_is_picked(&theme, &s, "Grafit", true));
+        assert!(theme_is_picked(&theme, &s, "Papier", false));
+        assert!(!theme_is_picked(&theme, &s, "Noc", true));
+        // same name in the wrong group is not picked
+        assert!(!theme_is_picked(&theme, &s, "Grafit", false));
+    }
+
+    #[test]
+    fn base_theme_follows_mode() {
+        let (mut theme, mut a) = manual("Noc");
+        assert_eq!(base_theme_name(&theme, &a, false), "Noc");
+        set_base_theme(&mut theme, &mut a, false, "Noc (moja)");
+        assert_eq!(theme, "Noc (moja)");
+        a.mode = Mode::System;
+        assert_eq!(base_theme_name(&theme, &a, true), "Grafit");
+        assert_eq!(base_theme_name(&theme, &a, false), "Papier");
+        set_base_theme(&mut theme, &mut a, true, "Grafit (moja)");
+        assert_eq!((theme.as_str(), a.dark_theme.as_str()), ("Noc (moja)", "Grafit (moja)"));
+        set_base_theme(&mut theme, &mut a, false, "Papier (moja)");
+        assert_eq!(a.light_theme, "Papier (moja)");
+    }
+
+    #[test]
+    fn accent_dot_selection() {
+        assert_eq!(accent_choice(None), AccentChoice::FromTheme);
+        assert_eq!(accent_choice(Some(Rgba(ACCENTS[0].1))), AccentChoice::Preset(0));
+        assert_eq!(accent_choice(Some(Rgba(ACCENTS[4].1))), AccentChoice::Preset(4));
+        // alpha is ignored (accent is always painted opaque)
+        assert_eq!(accent_choice(Some(Rgba(ACCENTS[4].1 & 0xffff_ff00))), AccentChoice::Preset(4));
+        assert_eq!(accent_choice(Some(Rgba(0x123456ff))), AccentChoice::Custom(Rgba(0x123456ff)));
+    }
+
+    #[test]
+    fn opacity_stepper_clamps_and_snaps() {
+        assert_eq!(step_opacity(0.80, 5), 0.85);
+        assert_eq!(step_opacity(0.82, 5), 0.85);
+        assert_eq!(step_opacity(0.82, -5), 0.80);
+        assert_eq!(step_opacity(1.0, 5), 1.0);
+        assert_eq!(step_opacity(0.4, -5), 0.4);
+        assert_eq!(step_opacity(0.1, 0), 0.4);
+        assert_eq!(step_opacity(7.0, 0), 1.0);
+        assert_eq!(step_opacity(f32::NAN, 5), 0.85);
+        assert_eq!(opacity_percent(0.85), 85);
+        assert_eq!(opacity_percent(f32::NAN), 82);
     }
 
     #[test]

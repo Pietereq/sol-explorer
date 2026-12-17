@@ -172,7 +172,7 @@ impl SettingsPage {
             ));
         }
         if !l.toolbar.contains(&ToolbarButton::Settings) {
-            out.push(note("Przycisk ustawień jest ukryty — ustawienia otworzysz skrótem (domyślnie Ctrl+,).", t));
+            out.push(note("Ustawienia otworzysz też przyciskiem na dole panelu bocznego lub skrótem (domyślnie Ctrl+,).", t));
         }
 
         out.push(heading("Kolumny listy", t));

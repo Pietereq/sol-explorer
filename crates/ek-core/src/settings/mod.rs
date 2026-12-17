@@ -17,7 +17,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub use appearance::{effective_theme, Appearance, Backdrop, ContentStyle, FavoritesStyle, Mode, TitleBar, ACCENTS};
+pub use appearance::{
+    accent_choice, base_theme_name, effective_theme, mode_choice, opacity_percent, pick_theme, set_base_theme,
+    set_mode_choice, step_opacity, theme_is_picked, AccentChoice, Appearance, Backdrop, ContentStyle, FavoritesStyle,
+    Mode, ModeChoice, TitleBar, ACCENTS,
+};
 pub use keys::{Action, Keymap};
 pub use layout::{Column, ColumnKind, Density, Layout, Side, SidebarSection, ToolbarButton};
 pub use theme::{bundled_themes, contrast, Colors, Rgba, Theme};

@@ -1,5 +1,7 @@
-//! Wygląd: theme picker, colors, metrics, density, font, tint, save-as-theme.
+//! Wygląd: the Arke-like top (see `look.rs`), then "Zaawansowane": colors, metrics, density,
+//! font, tint, save-as-theme.
 use super::{SettingsPage, button, choice, heading, input_box, note, row, stepper};
+use crate::assets::icon;
 use crate::text_input::InputEvent;
 use crate::theme::Tokens;
 use ek_core::settings::{self, Colors, Density, Rgba, Settings, Theme};
@@ -156,22 +158,18 @@ impl SettingsPage {
         cx.notify();
     }
 
-    fn select_theme(&mut self, name: String, cx: &mut Context<Self>) {
-        self.edit(cx, |s| s.theme = name);
-        if let Some(t) = self.active_theme(cx) {
-            self.sync_inputs(&t, cx);
-        }
-    }
-
     pub(super) fn save_as_new_theme(&mut self, raw: String, cx: &mut Context<Self>) {
         let Some(ws) = self.ws.upgrade() else { return };
         let result = ws.update(cx, |ws, cx| {
             let name = new_theme_name(&raw, &ws.themes)?;
-            let mut theme = settings::find_theme(&ws.themes, &ws.settings.theme).clone();
+            let base = settings::base_theme_name(&ws.settings.theme, &ws.settings.appearance, ws.system_dark);
+            let mut theme = settings::find_theme(&ws.themes, base).clone();
             theme.name = name.clone();
             settings::save_theme(&ws.settings_dir, &theme).map_err(|e| format!("Nie udało się zapisać motywu: {e}"))?;
+            let dark = theme.is_dark();
             ws.themes.push(theme);
-            ws.settings.theme = name.clone();
+            let s = &mut ws.settings;
+            settings::pick_theme(&mut s.theme, &mut s.appearance, &name, dark);
             ws.settings_dirty = true;
             ws.apply_settings(cx);
             Ok::<String, String>(name)
@@ -191,33 +189,60 @@ impl SettingsPage {
         self.edit(cx, |s| {
             s.theme = settings::theme::DEFAULT_THEME.to_string();
             s.layout.density = Density::default();
+            s.appearance = settings::Appearance::default();
         });
         if let Some(t) = self.active_theme(cx) {
             self.sync_inputs(&t, cx);
         }
+        self.sync_accent_input(None, cx);
         self.theme_msg = None;
     }
 
-    pub(super) fn render_appearance(&mut self, s: &Settings, themes: &[Theme], t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let active = settings::find_theme(themes, &s.theme).clone();
-        let mut out: Vec<AnyElement> = Vec::new();
-
-        out.push(heading("Motyw", t));
-        out.push(
+    pub(super) fn render_appearance(&mut self, s: &Settings, themes: &[Theme], system_dark: bool, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let mut top = self.render_look(s, themes, system_dark, t, cx);
+        let open = self.advanced_open;
+        top.push(
             div()
+                .id("set-advanced")
+                .mt(t.spacing * 2.)
                 .flex()
-                .flex_wrap()
-                .gap(t.sp_half())
-                .children(themes.iter().enumerate().map(|(i, th)| {
-                    let name = th.name.clone();
-                    choice(format!("set-theme-{i}"), th.name.clone(), th.name == active.name, t)
-                        .child(div().ml(t.sp_half()).size(t.font_size * 0.8).rounded(t.radius / 2.).bg(rgba(th.colors.accent.0)))
-                        .on_click(cx.listener(move |p, _, _, cx| p.select_theme(name.clone(), cx)))
+                .items_center()
+                .gap(t.spacing)
+                .px(t.spacing * 1.5)
+                .min_h(t.row_height * 1.5)
+                .rounded(t.radius + px(4.))
+                .border_1()
+                .border_color(t.border)
+                .bg(t.bg_elevated)
+                .cursor_pointer()
+                .hover(|h| h.bg(t.hover))
+                .child(icon(if open { "chevron-down" } else { "chevron-right" }, px(16.), t.text_muted))
+                .child(icon("sliders-horizontal", px(16.), t.accent))
+                .child(div().child("Zaawansowane"))
+                .child(div().flex_1().text_size(t.font_size * 0.88).text_color(t.text_muted).child("Kolory motywu, rozmiary, czcionka, własne motywy"))
+                .on_click(cx.listener(|p, _, _, cx| {
+                    p.advanced_open = !p.advanced_open;
+                    cx.notify();
                 }))
                 .into_any_element(),
         );
+        if open {
+            top.push(div().pl(t.spacing).pt(t.spacing).child(self.render_advanced(s, themes, system_dark, t, cx)).into_any_element());
+        }
+        top.push(div().h(t.spacing * 3.).into_any_element());
+        div().flex().flex_col().w(px(720.)).children(top).into_any_element()
+    }
+
+    fn render_advanced(&mut self, s: &Settings, themes: &[Theme], system_dark: bool, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let base = settings::base_theme_name(&s.theme, &s.appearance, system_dark);
+        let active = settings::find_theme(themes, base).clone();
+        let mut out: Vec<AnyElement> = Vec::new();
+        out.push(note(format!("Edytujesz motyw „{}”.", active.name), t));
         if is_bundled(&active.name, &self.bundled) {
             out.push(note("To motyw wbudowany — pierwsza zmiana utworzy jego kopię „(moja)”, oryginał zostaje bez zmian.", t));
+        }
+        if s.appearance.accent.is_some() {
+            out.push(note("Wybrany kolor akcentu zastępuje akcent motywu.", t));
         }
 
         out.push(heading("Kolory", t));
@@ -281,7 +306,7 @@ impl SettingsPage {
             div()
                 .pt(t.spacing)
                 .child(button("set-reset-look", "Przywróć domyślne", t).on_click(cx.listener(|p, _, _, cx| p.reset_appearance(cx))))
-                .child(div().pt(t.sp_half()).child(note("Ustawia motyw Noc i normalną gęstość. Twoje motywy zostają na liście.", t)))
+                .child(div().pt(t.sp_half()).child(note("Ustawia motyw Noc, domyślny wygląd i normalną gęstość. Twoje motywy zostają na liście.", t)))
                 .into_any_element(),
         );
         div().flex().flex_col().gap(t.sp_half()).w(px(700.)).children(out).into_any_element()

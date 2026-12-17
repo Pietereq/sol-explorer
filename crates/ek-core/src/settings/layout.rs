@@ -158,7 +158,6 @@ impl Default for Layout {
                 ToolbarButton::Paste,
                 ToolbarButton::Rename,
                 ToolbarButton::Delete,
-                ToolbarButton::Settings,
             ],
             columns: ColumnKind::ALL
                 .iter()
@@ -249,6 +248,10 @@ mod tests {
         );
         assert_eq!(l.columns[0].kind, ColumnKind::Name);
         assert_eq!(l.columns.len(), 4);
+        // The sidebar has its own settings button; the toolbar no longer repeats it.
+        assert!(!l.toolbar.contains(&ToolbarButton::Settings));
+        assert_eq!(l.toolbar.first(), Some(&ToolbarButton::Back));
+        assert_eq!(l.toolbar.last(), Some(&ToolbarButton::Delete));
     }
 
     #[test]

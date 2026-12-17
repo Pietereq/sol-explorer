@@ -5,6 +5,7 @@
 //! `Workspace::apply_settings`, and is written to disk 500 ms after the last change.
 mod appearance;
 mod layout;
+mod look;
 mod shortcuts;
 mod sizes;
 
@@ -60,6 +61,11 @@ pub struct SettingsPage {
     tint_input: Entity<TextInput>,
     tint_error: bool,
     new_theme_input: Entity<TextInput>,
+    /// "Własny…" accent hex field.
+    accent_input: Entity<TextInput>,
+    accent_error: bool,
+    /// "Zaawansowane" (per-color editor, metrics, font…) expanded.
+    advanced_open: bool,
     /// Result of "Zapisz jako nowy motyw": (text, is_error).
     theme_msg: Option<(String, bool)>,
     capture: Option<Capture>,
@@ -70,13 +76,14 @@ pub struct SettingsPage {
 }
 
 impl SettingsPage {
-    fn new(ws: WeakEntity<Workspace>, theme: &Theme, cx: &mut Context<Self>) -> Self {
+    fn new(ws: WeakEntity<Workspace>, theme: &Theme, accent: Option<settings::Rgba>, cx: &mut Context<Self>) -> Self {
         let color_inputs: Vec<Entity<TextInput>> =
             appearance::COLOR_FIELDS.iter().map(|_| cx.new(|cx| TextInput::new("#rrggbb", cx))).collect();
         let font_input = cx.new(|cx| TextInput::new("Segoe UI", cx));
         let tint_input = cx.new(|cx| TextInput::new("brak (np. #00000040)", cx));
         let new_theme_input = cx.new(|cx| TextInput::new("Nazwa nowego motywu", cx));
         let path_input = cx.new(|cx| TextInput::new("Ścieżka folderu, np. D:\\Gry", cx));
+        let accent_input = cx.new(|cx| TextInput::new("#rrggbb", cx));
         let mut subs = Vec::new();
         for (i, input) in color_inputs.iter().enumerate() {
             subs.push(cx.subscribe(input, move |p: &mut Self, _, ev: &InputEvent, cx| p.on_color_input(i, ev, cx)));
@@ -88,6 +95,7 @@ impl SettingsPage {
                 p.save_as_new_theme(name.to_string(), cx);
             }
         }));
+        subs.push(cx.subscribe(&accent_input, |p: &mut Self, _, ev: &InputEvent, cx| p.on_accent_input(ev, cx)));
         subs.push(cx.subscribe(&path_input, |p: &mut Self, _, ev: &InputEvent, cx| {
             if let InputEvent::Submit(text) = ev {
                 p.add_typed_path(text.to_string(), cx);
@@ -105,6 +113,9 @@ impl SettingsPage {
             tint_input,
             tint_error: false,
             new_theme_input,
+            accent_input,
+            accent_error: false,
+            advanced_open: false,
             theme_msg: None,
             capture: None,
             path_input,
@@ -113,6 +124,7 @@ impl SettingsPage {
             _subs: subs,
         };
         page.sync_inputs(theme, cx);
+        page.sync_accent_input(accent, cx);
         page
     }
 
@@ -135,10 +147,12 @@ impl SettingsPage {
         self.tint_error = false;
     }
 
+    /// The theme the window is based on now (manual theme, or the system mode's light/dark one).
     fn active_theme(&self, cx: &App) -> Option<Theme> {
         let ws = self.ws.upgrade()?;
         let ws = ws.read(cx);
-        Some(settings::find_theme(&ws.themes, &ws.settings.theme).clone())
+        let name = settings::base_theme_name(&ws.settings.theme, &ws.settings.appearance, ws.system_dark);
+        Some(settings::find_theme(&ws.themes, name).clone())
     }
 
     /// Changes settings, applies them live and schedules the save.
@@ -159,7 +173,8 @@ impl SettingsPage {
         let Some(ws) = self.ws.upgrade() else { return };
         let bundled = self.bundled.clone();
         ws.update(cx, |ws, cx| {
-            let active = settings::find_theme(&ws.themes, &ws.settings.theme).clone();
+            let base = settings::base_theme_name(&ws.settings.theme, &ws.settings.appearance, ws.system_dark);
+            let active = settings::find_theme(&ws.themes, base).clone();
             let name = if appearance::is_bundled(&active.name, &bundled) {
                 let names: Vec<&str> = ws.themes.iter().map(|t| t.name.as_str()).collect();
                 let mut copy = active.clone();
@@ -176,7 +191,9 @@ impl SettingsPage {
             if !ws.dirty_themes.contains(&name) {
                 ws.dirty_themes.push(name.clone());
             }
-            ws.settings.theme = name;
+            let dark = ws.system_dark;
+            let s = &mut ws.settings;
+            settings::set_base_theme(&mut s.theme, &mut s.appearance, dark, &name);
             ws.settings_dirty = true;
             ws.apply_settings(cx);
         });
@@ -271,12 +288,12 @@ impl Render for SettingsPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let Some(ws) = self.ws.upgrade() else { return div().into_any_element() };
-        let (settings, themes, current_dir) = {
+        let (settings, themes, current_dir, system_dark) = {
             let ws = ws.read(cx);
-            (ws.settings.clone(), ws.themes.clone(), ws.current_dir())
+            (ws.settings.clone(), ws.themes.clone(), ws.current_dir(), ws.system_dark)
         };
         let body = match self.section {
-            Section::Appearance => self.render_appearance(&settings, &themes, &t, cx),
+            Section::Appearance => self.render_appearance(&settings, &themes, system_dark, &t, cx),
             Section::Layout => self.render_layout(&settings, &t, cx),
             Section::Shortcuts => self.render_shortcuts(&settings, &t, cx),
             Section::Sizes => self.render_sizes(&settings, &current_dir, &t, cx),
@@ -446,11 +463,13 @@ impl Workspace {
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings_page.is_none() {
             let weak = cx.weak_entity();
-            let theme = settings::find_theme(&self.themes, &self.settings.theme).clone();
+            let base = settings::base_theme_name(&self.settings.theme, &self.settings.appearance, self.system_dark);
+            let theme = settings::find_theme(&self.themes, base).clone();
+            let accent = self.settings.appearance.accent;
             self.menu = None;
             self.renaming = None;
             self.path_editing = false;
-            self.settings_page = Some(cx.new(|cx| SettingsPage::new(weak, &theme, cx)));
+            self.settings_page = Some(cx.new(|cx| SettingsPage::new(weak, &theme, accent, cx)));
         }
         if let Some(p) = &self.settings_page {
             p.read(cx).focus.clone().focus(window, cx);
