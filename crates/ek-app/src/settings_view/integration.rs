@@ -77,6 +77,7 @@ impl SettingsPage {
                 p.integration.busy = false;
                 match out {
                     Ok((status, result)) => {
+                        crate::apply_win_e(status.win_e, cx);
                         p.integration.status = Some(status);
                         match result {
                             Ok(msg) => p.integration.msg = msg,
@@ -132,7 +133,9 @@ impl SettingsPage {
         });
         out.push(note(
             "Zmiany dotyczą tylko Twojego konta (bez uprawnień administratora) i w każdej chwili można je cofnąć — \
-             po wyłączeniu wracają poprzednie ustawienia. Ten komputer, Kosz i Panel sterowania dalej otwierają się w Eksploratorze Windows.",
+             po wyłączeniu wracają poprzednie ustawienia. Ten komputer, Kosz i Panel sterowania dalej otwierają się w Eksploratorze Windows. \
+             Nowsze Windows 11 przekazuje Win+E prosto do swojego Eksploratora, dlatego przy włączonym Win+E Eksplorator działa w tle \
+             (także po zamknięciu okna) i uruchamia się w tle przy logowaniu.",
             t,
         ));
 

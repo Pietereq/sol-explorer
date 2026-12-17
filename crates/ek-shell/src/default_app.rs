@@ -274,10 +274,36 @@ pub fn set_open_folders(enable: bool, exe: &Path) -> Result<(), String> {
 }
 
 /// Makes Win+E start `exe` (enable) or Windows Explorer again.
+/// Autostart entry (HKCU Run) that keeps Eksplorator in the background, so
+/// Win+E works right after login.
+pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+pub const RUN_NAME: &str = "Eksplorator";
+/// Command-line flag: start without a window and wait for Win+E / folders.
+pub const BACKGROUND_FLAG: &str = "--background";
+
+pub fn autostart_command(exe: &Path) -> String {
+    format!("{} {BACKGROUND_FLAG}", quoted_exe(exe))
+}
+
+/// Add or remove the autostart value. Disabling only removes it while it is ours.
+pub fn plan_autostart(enable: bool, exe: &Path, reg: &dyn RegRead) -> Vec<RegOp> {
+    let ours = autostart_command(exe);
+    if enable {
+        return vec![set(RUN_KEY, RUN_NAME, &ours)];
+    }
+    match reg.get(RUN_KEY, RUN_NAME) {
+        Some(v) if v.eq_ignore_ascii_case(&ours) => vec![del_value(RUN_KEY, RUN_NAME)],
+        _ => vec![],
+    }
+}
+
 pub fn set_win_e(enable: bool, exe: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
-        let ops = plan_win_e(enable, exe, &win::Hkcu);
+        // Newer Windows 11 ignores the registry for Win+E; the keyboard hook needs
+        // Eksplorator running, so it starts in the background at login.
+        let mut ops = plan_win_e(enable, exe, &win::Hkcu);
+        ops.extend(plan_autostart(enable, exe, &win::Hkcu));
         win::apply(&ops)
     }
     #[cfg(not(windows))]
@@ -433,6 +459,25 @@ mod tests {
     use std::path::PathBuf;
 
     /// In-memory HKCU: lowercase key path → (value name → value).
+    #[test]
+    fn autostart_starts_in_background_and_is_removed_only_when_ours() {
+        let exe = Path::new(r"C:\Apps\Eksplorator\eksplorator.exe");
+        assert_eq!(autostart_command(exe), r#""C:\Apps\Eksplorator\eksplorator.exe" --background"#);
+        let reg = Fake::default();
+        reg.run(&plan_autostart(true, exe, &reg));
+        assert_eq!(reg.get(RUN_KEY, RUN_NAME).as_deref(), Some(autostart_command(exe).as_str()));
+        reg.run(&plan_autostart(false, exe, &reg));
+        assert_eq!(reg.get(RUN_KEY, RUN_NAME), None);
+        // Someone else's entry under our name stays.
+        let other = Fake::with(&[(RUN_KEY, RUN_NAME, r#""D:\other.exe""#)]);
+        assert!(plan_autostart(false, exe, &other).is_empty());
+        // Other autostart values are never touched.
+        let mixed = Fake::with(&[(RUN_KEY, "Steam", "steam.exe")]);
+        mixed.run(&plan_autostart(true, exe, &mixed));
+        mixed.run(&plan_autostart(false, exe, &mixed));
+        assert_eq!(mixed.get(RUN_KEY, "Steam").as_deref(), Some("steam.exe"));
+    }
+
     #[derive(Default, Clone, PartialEq, Debug)]
     struct Fake(RefCell<BTreeMap<String, BTreeMap<String, String>>>);
 

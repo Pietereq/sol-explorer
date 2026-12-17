@@ -35,6 +35,57 @@ fn target_of(req: &Request) -> cli::StartTarget {
     cli::parse(&req.args, Path::new(&req.cwd), cli::probe)
 }
 
+/// Open a main window showing `start`.
+fn open_main_window(cx: &mut App, start: cli::StartTarget) -> gpui::Task<anyhow::Result<gpui::WindowHandle<workspace::Workspace>>> {
+    let mut ws_state = workspace::Startup::load();
+    ws_state.start = start;
+    let dark = theme::is_dark(cx.window_appearance());
+    cx.set_global(theme::resolve(&ws_state.settings, &ws_state.themes, dark));
+    let a = &ws_state.settings.appearance;
+    let custom = a.title_bar == TitleBar::Custom;
+    let window_background = theme::backdrop(a.backdrop);
+    let bounds = Bounds::centered(None, size(px(1200.0), px(760.0)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(520.0), px(320.0))),
+            titlebar: Some(TitlebarOptions {
+                title: Some(ek_core::APP_NAME.into()),
+                appears_transparent: custom,
+                traffic_light_position: Some(point(px(12.), px(12.))),
+            }),
+            window_background,
+            ..Default::default()
+        },
+        move |window, cx| cx.new(|cx| workspace::Workspace::new(ws_state, window, cx)),
+    )
+}
+
+/// Where Win+E requests go (the main loop below).
+struct WinETx(futures::channel::mpsc::UnboundedSender<cli::StartTarget>);
+impl gpui::Global for WinETx {}
+
+/// Take Win+E (keyboard hook) and stay running after the last window closes, or stop both.
+/// Called at startup and whenever the Win+E setting changes.
+pub fn apply_win_e(on: bool, cx: &mut App) {
+    cx.set_quit_mode(if on { QuitMode::Explicit } else { QuitMode::LastWindowClosed });
+    if !on {
+        ek_shell::win_e_hook::set_active(false);
+        return;
+    }
+    let Some(tx) = cx.try_global::<WinETx>().map(|g| g.0.clone()) else { return };
+    if let Err(e) = ek_shell::win_e_hook::start(move || {
+        let _ = tx.unbounded_send(cli::StartTarget::Default);
+    }) {
+        eprintln!("Eksplorator: {e}");
+    }
+}
+
+/// `--background`: started at login only to answer Win+E and folder opens.
+fn is_background(req: &Request) -> bool {
+    req.args.iter().any(|a| a == ek_shell::default_app::BACKGROUND_FLAG)
+}
+
 fn main() {
     // Single instance: a second launch (Win+E, double-clicked folder) hands its
     // arguments to the running Eksplorator, which opens them in a new tab.
@@ -44,56 +95,62 @@ fn main() {
         Claim::Primary(l) => Some(l),
         Claim::Standalone(_) => None,
     };
+    let background = is_background(&req);
+    // With Win+E taken over, Eksplorator stays running after its last window closes:
+    // newer Windows only lets a running program catch the key (see `win_e_hook`).
+    let resident = background || ek_shell::integration_status().win_e;
     let start = target_of(&req);
     application()
         .with_assets(assets::Assets)
-        .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(|cx: &mut App| {
-            let mut ws_state = workspace::Startup::load();
-            ws_state.start = start;
-            let dark = theme::is_dark(cx.window_appearance());
-            cx.set_global(theme::resolve(&ws_state.settings, &ws_state.themes, dark));
-            let a = &ws_state.settings.appearance;
-            let custom = a.title_bar == TitleBar::Custom;
-            let window_background = theme::backdrop(a.backdrop);
-            actions::bind(&ws_state.settings.keymap, cx);
-            let bounds = Bounds::centered(None, size(px(1200.0), px(760.0)), cx);
-            let window = cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(520.0), px(320.0))),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some(ek_core::APP_NAME.into()),
-                        appears_transparent: custom,
-                        traffic_light_position: Some(point(px(12.), px(12.))),
-                    }),
-                    window_background,
-                    ..Default::default()
-                },
-                move |window, cx| cx.new(|cx| workspace::Workspace::new(ws_state, window, cx)),
-            );
+        .with_quit_mode(if resident { QuitMode::Explicit } else { QuitMode::LastWindowClosed })
+        .run(move |cx: &mut App| {
+            let keymap = workspace::Startup::load().settings.keymap;
+            actions::bind(&keymap, cx);
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<cli::StartTarget>();
             if let Some(l) = listener {
+                let tx = tx.clone();
                 // Parsing probes the disk, so it stays on the listener thread.
                 l.spawn(move |r| {
-                    let _ = tx.unbounded_send(target_of(&r));
+                    if !is_background(&r) {
+                        let _ = tx.unbounded_send(target_of(&r));
+                    }
                 });
             }
+            cx.set_global(WinETx(tx.clone()));
+            if resident {
+                apply_win_e(true, cx);
+            }
+            let first = (!background).then(|| open_main_window(cx, start));
             cx.spawn(async move |cx| {
-                let handle = match window.await {
-                    Ok(h) => h,
-                    Err(e) => {
-                        eprintln!("Eksplorator: nie można otworzyć okna: {e:#}");
-                        return;
-                    }
+                let mut handle = match first {
+                    Some(task) => match task.await {
+                        Ok(h) => Some(h),
+                        Err(e) => {
+                            eprintln!("Eksplorator: nie można otworzyć okna: {e:#}");
+                            None
+                        }
+                    },
+                    None => None,
                 };
                 while let Some(target) = rx.next().await {
-                    let shown = handle.update(cx, |ws, window, cx| {
-                        ws.open_target(&target, cx);
-                        window.activate_window();
+                    let shown = handle.as_ref().is_some_and(|h| {
+                        h.update(cx, |ws, window, cx| {
+                            ws.open_target(&target, cx);
+                            window.activate_window();
+                        })
+                        .is_ok()
                     });
-                    if shown.is_err() {
-                        break;
+                    if shown {
+                        continue;
+                    }
+                    // No window (background start, or the last one was closed): open one.
+                    let task = cx.update(|cx| open_main_window(cx, target));
+                    match task.await {
+                        Ok(h) => {
+                            let _ = h.update(cx, |_, window, _| window.activate_window());
+                            handle = Some(h);
+                        }
+                        Err(e) => eprintln!("Eksplorator: nie można otworzyć okna: {e:#}"),
                     }
                 }
             })

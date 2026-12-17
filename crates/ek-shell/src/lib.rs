@@ -27,6 +27,8 @@ pub mod open;
 pub mod pool;
 pub mod shortcuts;
 pub mod thumbnail;
+pub mod win_e_filter;
+pub mod win_e_hook;
 pub mod watch;
 
 pub use clipboard::{clipboard_get_files, clipboard_set_files};
