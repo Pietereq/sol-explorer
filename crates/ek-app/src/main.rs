@@ -12,6 +12,7 @@ mod file_list;
 mod folder;
 mod icons;
 mod jobs_panel;
+mod marquee;
 mod pathbar;
 mod platform;
 mod settings_view;

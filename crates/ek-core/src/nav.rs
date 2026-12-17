@@ -107,6 +107,18 @@ impl Selection {
         self.paths = view.iter().map(|e| e.path.clone()).collect();
         self.anchor = view.first().map(|e| e.path.clone());
     }
+    /// Replace the selection (marquee drag). The anchor stays if it is still
+    /// selected, otherwise it moves to the first path.
+    pub fn set_paths(&mut self, paths: Vec<Arc<Path>>) {
+        self.paths = paths.into_iter().collect();
+        if !self.anchor.as_ref().is_some_and(|a| self.paths.contains(a)) {
+            self.anchor = self.paths.first().cloned();
+        }
+    }
+    /// True when every one of `view_len` visible items is selected.
+    pub fn all_selected(&self, view_len: usize) -> bool {
+        view_len > 0 && self.paths.len() >= view_len
+    }
     pub fn clear(&mut self) {
         self.paths.clear();
         self.anchor = None;
@@ -251,7 +263,8 @@ mod tests {
     use super::*;
     use crate::entry::EntryKind;
     use crate::sort::tests::e;
-    use crate::sort::{sort_entries, SortSpec};
+    use crate::sort::{
+sort_entries, SortSpec};
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
@@ -395,5 +408,30 @@ mod tests {
         assert_eq!(r.items().len(), 20);
         assert_eq!(r.items()[0], p("/d10"));
         assert_eq!(r.items().iter().filter(|x| **x == p("/d10")).count(), 1);
+    }
+
+    #[test]
+    fn set_paths_replaces_selection_and_keeps_anchor_if_still_selected() {
+        let a: Arc<Path> = Arc::from(Path::new("/a"));
+        let b: Arc<Path> = Arc::from(Path::new("/b"));
+        let mut sel = Selection::default();
+        sel.select_only(a.clone());
+        sel.set_paths(vec![a.clone(), b.clone()]);
+        assert_eq!(sel.paths(), vec![a.clone(), b.clone()]);
+        assert_eq!(sel.anchor(), Some(&*a));
+        sel.set_paths(vec![b.clone()]);
+        assert_eq!(sel.anchor(), Some(&*b), "anchor falls to the first path when dropped");
+        sel.set_paths(vec![]);
+        assert!(sel.is_empty() && sel.anchor().is_none());
+    }
+
+    #[test]
+    fn all_selected_in_view() {
+        let a: Arc<Path> = Arc::from(Path::new("/a"));
+        let mut sel = Selection::default();
+        assert!(!sel.all_selected(0), "empty view is never 'all selected'");
+        sel.select_only(a);
+        assert!(sel.all_selected(1));
+        assert!(!sel.all_selected(2));
     }
 }

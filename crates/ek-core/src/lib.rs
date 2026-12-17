@@ -10,6 +10,7 @@ pub mod group;
 pub mod jobs;
 pub mod listing;
 pub mod lru;
+pub mod marquee;
 pub mod names;
 pub mod nav;
 pub mod settings;

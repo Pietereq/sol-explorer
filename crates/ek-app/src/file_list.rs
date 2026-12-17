@@ -10,6 +10,9 @@ use gpui::{
 };
 use std::path::PathBuf;
 
+/// Width of the check-box column in the details view.
+const CHECK_W: f32 = 24.0;
+
 fn modified_text(e: &Entry) -> String {
     match e.modified {
         Some(t) => chrono::DateTime::<chrono::Local>::from(t).format("%d.%m.%Y %H:%M").to_string(),
@@ -53,6 +56,10 @@ impl Workspace {
             .border_color(t.border)
             .text_color(t.text_muted)
             .text_size(t.font_size * 0.92)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(self.settings.layout.item_checkboxes, |d| {
+                d.child(div().w(px(CHECK_W)).flex_none().flex().items_center().justify_center().child(self.select_all_checkbox(&t, cx)))
+            })
             .children(self.settings.layout.columns.iter().map(|c| {
                 let k = c.kind;
                 let active = sort.key == sort_key(k);
@@ -94,6 +101,11 @@ impl Workspace {
         } else {
             None
         };
+        let checkbox = self.settings.layout.item_checkboxes.then(|| self.item_checkbox(e.path.clone(), selected, "item", t, cx));
+        let mut name_press = Some({
+            let p = e.path.clone();
+            cx.listener(move |ws, ev: &MouseDownEvent, _, _| ws.drag_origin = Some((ev.position, p.clone())))
+        });
         let cells = self.settings.layout.columns.iter().map(|c| {
             let k = c.kind;
             let cell = div().flex().items_center().h_full().px(t.sp_half()).overflow_hidden().whitespace_nowrap();
@@ -117,6 +129,7 @@ impl Workspace {
                     .items_center()
                     .gap(t.sp_half())
                     .min_w_0()
+                    .when_some(name_press.take(), |d, f| d.on_mouse_down(MouseButton::Left, f))
                     .child(icons::icon(&entry, t.row_height * 0.62, t, cx))
                     .child(div().truncate().child(entry.name.to_string()))
                     .when(entry.denied, |d| d.child(div().text_color(t.text_muted).child("🔒")))
@@ -155,9 +168,13 @@ impl Workspace {
             .when(dim, |d| d.opacity(0.6))
             .when(selected, |d| d.bg(t.selection))
             .when(!selected, |d| d.hover(|s| s.bg(t.hover)))
-            .children(cells);
+            .relative()
+            .group("item")
+            .when_some(checkbox, |d, cb| d.child(div().w(px(CHECK_W)).h_full().flex_none().flex().items_center().justify_center().child(cb)))
+            .children(cells)
+            .child(crate::marquee::probe(e.path.clone(), &self.mq.items));
         let _ = path;
-        let row = self.item_handlers(row, &entry, skipped, t, cx);
+        let row = self.item_handlers(row, &entry, skipped, false, t, cx);
         if !selected {
             return row.into_any_element();
         }
@@ -167,7 +184,10 @@ impl Workspace {
     }
 
     /// Selection, open, drag-out, drop-on-folder and right-click for one entry, in every view.
-    pub(crate) fn item_handlers(&self, el: Stateful<Div>, entry: &Entry, skipped: bool, t: &Tokens, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// `drag_anywhere`: a press anywhere on the item may drag it out (grid cells).
+    /// Details rows pass false: only the name drags, the rest of the row starts
+    /// a rubber-band selection like Windows Explorer.
+    pub(crate) fn item_handlers(&self, el: Stateful<Div>, entry: &Entry, skipped: bool, drag_anywhere: bool, t: &Tokens, cx: &mut Context<Self>) -> Stateful<Div> {
         let path = entry.path.clone();
         let open_path = path.clone();
         let drag_path = path.clone();
@@ -182,9 +202,11 @@ impl Workspace {
                     ws.handle_drop(ev.paths().to_vec(), target.clone(), w, cx)
                 }))
             })
-            .on_mouse_down(MouseButton::Left, cx.listener(move |ws, ev: &MouseDownEvent, _, _| {
-                ws.drag_origin = Some((ev.position, drag_path.clone()));
-            }))
+            .when(drag_anywhere, |d| {
+                d.on_mouse_down(MouseButton::Left, cx.listener(move |ws, ev: &MouseDownEvent, _, _| {
+                    ws.drag_origin = Some((ev.position, drag_path.clone()));
+                }))
+            })
             .on_mouse_move(cx.listener(|ws, ev: &MouseMoveEvent, w, cx| {
                 let Some((start, path)) = ws.drag_origin.clone() else { return };
                 if ev.pressed_button != Some(MouseButton::Left) {
@@ -230,6 +252,7 @@ impl Workspace {
 
     pub fn render_file_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
+        self.mq.items.borrow_mut().clear();
         let Some(view) = self.active_view() else {
             return div().flex_1().into_any_element();
         };
@@ -333,6 +356,15 @@ impl Workspace {
                     cx.stop_propagation();
                 }
             }))
+            .on_mouse_down(MouseButton::Left, cx.listener(|ws, ev: &MouseDownEvent, w, cx| {
+                // Items record their press in `drag_origin` before this bubbles up.
+                if ws.drag_origin.as_ref().is_some_and(|(p, _)| *p == ev.position) || ws.renaming.is_some() {
+                    return;
+                }
+                ws.list_focus.focus(w, cx);
+                ws.menu = None;
+                ws.begin_marquee(ev.position, ev.modifiers.control, ev.modifiers.shift, cx);
+            }))
             .on_mouse_down(MouseButton::Right, cx.listener(|ws, ev: &MouseDownEvent, _, cx| {
                 // Right click on empty space: menu for the folder itself.
                 ws.tabs.active_tab_mut().selection.clear();
@@ -343,6 +375,7 @@ impl Workspace {
             .relative()
             .when(level == ViewLevel::Details, |d| d.child(self.render_header(cx)))
             .child(body)
+            .child(self.render_marquee_layer(&t, cx))
             .child(self.render_zoom_layer(cx))
             .when(loading && count == 0, |d| {
                 d.child(div().absolute().top(px(60.)).w_full().flex().justify_center().text_color(t.text_muted).child("Wczytywanie…"))

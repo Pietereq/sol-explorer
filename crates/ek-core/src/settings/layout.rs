@@ -149,6 +149,8 @@ pub struct Layout {
     pub default_group: crate::viewmode::GroupBy,
     /// Smooth animations (menus, panels, hover); off = instant.
     pub animations: bool,
+    /// Check boxes on items for selecting with the mouse alone.
+    pub item_checkboxes: bool,
     pub sidebar_visible: bool,
     pub sidebar_side: Side,
     pub sidebar_width: f32,
@@ -173,6 +175,7 @@ impl Default for Layout {
             default_view: Default::default(),
             default_group: Default::default(),
             animations: true,
+            item_checkboxes: false,
             sidebar_visible: true,
             sidebar_side: Side::Left,
             sidebar_width: 240.0,
@@ -261,6 +264,15 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn item_checkboxes_default_off_and_round_trip() {
+        assert!(!Layout::default().item_checkboxes);
+        let l: Layout = toml::from_str("item_checkboxes = true").unwrap();
+        assert!(l.item_checkboxes);
+        let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
+        assert!(back.item_checkboxes);
+    }
 
     #[test]
     fn layout_defaults() {

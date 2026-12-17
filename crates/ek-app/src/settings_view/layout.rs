@@ -207,6 +207,14 @@ impl SettingsPage {
             ));
         }
 
+        out.push(heading("Zaznaczanie", t));
+        out.push(
+            checkbox("set-item-checkboxes", "Pola wyboru przy plikach", l.item_checkboxes, t)
+                .on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.item_checkboxes = !s.layout.item_checkboxes)))
+                .into_any_element(),
+        );
+        out.push(note("Kliknięcie pola zaznacza lub odznacza plik bez trzymania Ctrl. Pole w nagłówku zaznacza wszystko. Przeciągnięcie myszą od pustego miejsca zaznacza prostokątem (z Ctrl dokłada lub odejmuje).", t));
+
         out.push(heading("Pasek stanu", t));
         out.push(
             checkbox("set-status-bar", "Pokaż pasek stanu", l.status_bar, t)

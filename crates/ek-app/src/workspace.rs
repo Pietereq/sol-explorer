@@ -105,6 +105,8 @@ pub struct Workspace {
     type_buffer: (String, Instant),
     /// View levels, grouping, zoom (see `views.rs`).
     pub vs: crate::views::ViewState,
+    /// Rubber-band selection and recorded item bounds (see `marquee.rs`).
+    pub mq: crate::marquee::MarqueeState,
     _subs: Vec<Subscription>,
     _bg: Vec<Task<()>>,
 }
@@ -170,6 +172,7 @@ impl Workspace {
             dirty_themes: Vec::new(),
             type_buffer: (String::new(), Instant::now()),
             vs: Default::default(),
+            mq: Default::default(),
             _subs: subs,
             _bg: Vec::new(),
         };

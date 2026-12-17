@@ -412,7 +412,11 @@ impl Workspace {
             .overflow_hidden()
             .when(e.hidden || e.system, |d| d.opacity(0.6))
             .when(selected, |d| d.bg(t.selection))
-            .when(!selected, |d| d.hover(|s| s.bg(t.hover)));
+            .when(!selected, |d| d.hover(|s| s.bg(t.hover)))
+            .relative()
+            .group("item");
+        let checkbox = self.settings.layout.item_checkboxes.then(|| self.item_checkbox(e.path.clone(), selected, "item", t, cx));
+        let probe = crate::marquee::probe(e.path.clone(), &self.mq.items);
         let cell = match level {
             ViewLevel::List | ViewLevel::Details => base
                 .flex()
@@ -473,7 +477,10 @@ impl Workspace {
                     })
             }
         };
-        self.item_handlers(cell, e, skipped, t, cx).into_any_element()
+        let cell = cell
+            .child(probe)
+            .when_some(checkbox, |d, cb| d.child(div().absolute().top(px(4.)).left(px(4.)).child(cb)));
+        self.item_handlers(cell, e, skipped, true, t, cx).into_any_element()
     }
 
     /// "Widok ›" and "Grupuj według ›" items (with their submenus) for the empty-space menu.
