@@ -1,0 +1,25 @@
+# Szkło nocą — ciemne „Liquid Glass”: przydymione szkło na rozmytym tle, subtelna jasna
+# krawędź, duże zaokrąglenia i jasny systemowy błękit.
+# Wybrany w galerii włącza tło „Rozmyte”.
+name = "Szkło nocą"
+radius = 14.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 30.0
+glass = true
+backdrop = "blur"
+surface_opacity = 0.68
+
+[colors]
+bg = "#17181d"
+bg_elevated = "#23242b"
+sidebar = "#111216"
+text = "#f2f2f7"
+text_muted = "#9b9ea9"
+accent = "#0a84ff"
+accent_text = "#00112a"
+border = "#2d2f37"
+selection = "#1d3558"
+hover = "#212229"
+danger = "#ff6961"

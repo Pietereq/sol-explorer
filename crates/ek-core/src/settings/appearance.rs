@@ -169,6 +169,40 @@ pub fn pick_theme(theme: &mut String, a: &mut Appearance, name: &str, is_dark: b
     }
 }
 
+/// Gallery click with the theme's suggested window look: like `pick_theme`, and when the theme
+/// is shown right away (manual mode) its `backdrop`/`surface_opacity` go into `a`. A theme
+/// without a suggestion keeps the user's backdrop, unless that backdrop only came from the
+/// previously shown theme (Szkło → Noc goes back to solid; a Mica the user chose stays).
+pub fn pick_gallery_theme(themes: &[Theme], theme: &mut String, a: &mut Appearance, name: &str) {
+    let next = find_theme(themes, name);
+    let prev = find_theme(themes, theme).clone();
+    pick_theme(theme, a, &next.name, next.is_dark());
+    if a.mode != Mode::Manual {
+        return;
+    }
+    match next.backdrop {
+        Some(b) => {
+            a.backdrop = b;
+            if let Some(o) = next.surface_opacity {
+                a.surface_opacity = o.clamp(0.4, 1.0);
+            }
+        }
+        None if prev.backdrop == Some(a.backdrop) && prev.name != next.name => a.backdrop = Backdrop::Solid,
+        None => {}
+    }
+}
+
+const WHITE: u32 = 0xffffff00;
+
+/// Rim color for cards, menus and buttons: a translucent white edge (Liquid Glass) for glass
+/// themes, the plain border otherwise.
+pub fn glass_highlight(t: &Theme) -> Rgba {
+    if !t.glass {
+        return t.colors.border;
+    }
+    Rgba(WHITE | if t.is_dark() { 0x2e } else { 0xc0 })
+}
+
 /// Whether a gallery card gets the "chosen" ring: the manual theme, or in system mode the
 /// light/dark choice of its group.
 pub fn theme_is_picked(theme: &str, a: &Appearance, name: &str, is_dark: bool) -> bool {
@@ -298,7 +332,7 @@ mod tests {
     #[test]
     fn selection_with_any_preset_accent_keeps_text_readable() {
         let themes = bundled_themes();
-        assert_eq!(themes.len(), 15);
+        assert_eq!(themes.len(), 23);
         for t in &themes {
             for (accent_name, c) in ACCENTS {
                 let a = Appearance { accent: Some(Rgba(c)), ..Appearance::default() };
@@ -442,6 +476,65 @@ mod tests {
         assert_eq!(step_opacity(f32::NAN, 5), 0.85);
         assert_eq!(opacity_percent(0.85), 85);
         assert_eq!(opacity_percent(f32::NAN), 82);
+    }
+
+    #[test]
+    fn gallery_pick_applies_the_themes_suggested_backdrop() {
+        let themes = bundled_themes();
+        let (mut theme, mut a) = manual("Noc");
+        pick_gallery_theme(&themes, &mut theme, &mut a, "Szkło");
+        assert_eq!(theme, "Szkło");
+        assert_eq!(a.light_theme, "Szkło");
+        assert_eq!(a.backdrop, Backdrop::Blur);
+        let want = find_theme(&themes, "Szkło").surface_opacity.unwrap();
+        assert_eq!(a.surface_opacity, want);
+        // a plain theme after a glass one goes back to a solid window
+        pick_gallery_theme(&themes, &mut theme, &mut a, "Noc");
+        assert_eq!((theme.as_str(), a.backdrop), ("Noc", Backdrop::Solid));
+        // Aurora suggests Mica
+        pick_gallery_theme(&themes, &mut theme, &mut a, "Aurora");
+        assert_eq!(a.backdrop, Backdrop::Mica);
+    }
+
+    #[test]
+    fn gallery_pick_keeps_a_backdrop_the_user_chose() {
+        let themes = bundled_themes();
+        let (mut theme, mut a) = manual("Noc");
+        a.backdrop = Backdrop::MicaAlt;
+        a.surface_opacity = 0.6;
+        pick_gallery_theme(&themes, &mut theme, &mut a, "Grafit");
+        assert_eq!((theme.as_str(), a.backdrop, a.surface_opacity), ("Grafit", Backdrop::MicaAlt, 0.6));
+        // re-clicking the shown glass theme after changing its backdrop by hand keeps nothing odd
+        pick_gallery_theme(&themes, &mut theme, &mut a, "Szkło nocą");
+        assert_eq!(a.backdrop, Backdrop::Blur);
+        a.backdrop = Backdrop::Blur;
+        pick_gallery_theme(&themes, &mut theme, &mut a, "Szkło nocą");
+        assert_eq!(a.backdrop, Backdrop::Blur);
+    }
+
+    #[test]
+    fn gallery_pick_in_system_mode_leaves_the_backdrop() {
+        let themes = bundled_themes();
+        let (mut theme, mut a) = manual("Noc");
+        a.mode = Mode::System;
+        pick_gallery_theme(&themes, &mut theme, &mut a, "Szkło");
+        assert_eq!((a.light_theme.as_str(), a.backdrop), ("Szkło", Backdrop::Solid));
+        assert_eq!(theme, "Noc");
+    }
+
+    #[test]
+    fn glass_highlight_is_a_white_rim_only_for_glass_themes() {
+        let themes = bundled_themes();
+        let noc = find_theme(&themes, "Noc");
+        assert_eq!(glass_highlight(noc), noc.colors.border);
+        let light = glass_highlight(find_theme(&themes, "Szkło"));
+        let dark = glass_highlight(find_theme(&themes, "Szkło nocą"));
+        for h in [light, dark] {
+            assert_eq!(h.0 & 0xffffff00, 0xffffff00, "white rim");
+            assert!(h.a() > 0 && h.a() < 0xff, "translucent");
+        }
+        // subtle on dark, stronger on light surfaces
+        assert!(dark.a() < light.a());
     }
 
     #[test]

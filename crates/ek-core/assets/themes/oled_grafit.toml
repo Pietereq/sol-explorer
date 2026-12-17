@@ -1,0 +1,22 @@
+# OLED Grafit — czysta czerń z miękkimi grafitowymi powierzchniami i bursztynowym akcentem.
+# Spokojniejszy brat OLED Neon. Najlepiej z tłem okna „Pełne”.
+name = "OLED Grafit"
+radius = 8.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+backdrop = "solid"
+
+[colors]
+bg = "#000000"
+bg_elevated = "#151517"
+sidebar = "#000000"
+text = "#e9e9ec"
+text_muted = "#8e8e95"
+accent = "#ffb340"
+accent_text = "#1c1100"
+border = "#242428"
+selection = "#2b2214"
+hover = "#17171a"
+danger = "#ff6b5e"

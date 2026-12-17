@@ -152,7 +152,8 @@ impl Workspace {
         let drag_path = path.clone();
         let drop_target = entry.is_dir().then(|| entry.path.to_path_buf());
         let skipped = matches!(size_state, Some(SizeState::Skipped));
-        div()
+        let sel_key = if selected && t.animations { crate::anim::key(&e.path) } else { 0 };
+        let row = div()
             .id(ix)
             .flex()
             .flex_row()
@@ -216,8 +217,13 @@ impl Workspace {
                     cx.stop_propagation();
                     cx.notify();
                 }),
-            )
-            .into_any_element()
+            );
+        if !selected {
+            return row.into_any_element();
+        }
+        // Newly selected rows fade their highlight in (only selected, on-screen rows animate).
+        let sel = t.selection;
+        crate::anim::enter(row, crate::anim::id("row-sel", sel_key), t, crate::anim::SELECTION, move |d, v| d.bg(sel.opacity(v)))
     }
 
     pub fn render_file_list(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

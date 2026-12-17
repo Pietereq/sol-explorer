@@ -4,7 +4,7 @@
 use super::{Click, SettingsPage, checkbox, input_box, stepper};
 use crate::assets::icon;
 use crate::text_input::InputEvent;
-use crate::theme::Tokens;
+use crate::theme::{Elevation, Raised, Tokens};
 use ek_core::settings::{
     self, ACCENTS, AccentChoice, Appearance, Backdrop, Colors, ContentStyle, FavoritesStyle, Mode, ModeChoice, Rgba,
     Settings, Theme, TitleBar,
@@ -150,7 +150,7 @@ fn section(icon_name: &'static str, title: &str, subtitle: &str, body: Vec<AnyEl
                 .rounded(t.radius + px(4.))
                 .bg(t.bg_elevated)
                 .border_1()
-                .border_color(t.border)
+                .raised(t, Elevation::Low)
                 .children(body),
         )
         .into_any_element()
@@ -271,8 +271,10 @@ impl SettingsPage {
         }
     }
 
-    fn pick_gallery_theme(&mut self, name: String, dark: bool, cx: &mut Context<Self>) {
-        self.edit(cx, |s| settings::pick_theme(&mut s.theme, &mut s.appearance, &name, dark));
+    fn pick_gallery_theme(&mut self, name: String, cx: &mut Context<Self>) {
+        // Also takes the theme's suggested backdrop (Szkło → rozmyte, OLED → pełne).
+        let Some(themes) = self.ws.upgrade().map(|w| w.read(cx).themes.clone()) else { return };
+        self.edit(cx, move |s| settings::pick_gallery_theme(&themes, &mut s.theme, &mut s.appearance, &name));
         if let Some(t) = self.active_theme(cx) {
             self.sync_inputs(&t, cx);
         }
@@ -388,7 +390,7 @@ impl SettingsPage {
                             .when(user, |d| d.child(icon("pencil", px(11.), t.text_muted)))
                             .when(picked, |d| d.child(check_badge(t))),
                     )
-                    .on_click(cx.listener(move |p, _, _, cx| p.pick_gallery_theme(name.clone(), want_dark, cx)))
+                    .on_click(cx.listener(move |p, _, _, cx| p.pick_gallery_theme(name.clone(), cx)))
             });
             gallery.push(div().grid().grid_cols(4).gap(t.spacing).children(cards).into_any_element());
         }
@@ -540,6 +542,15 @@ impl SettingsPage {
                 line("Ulubione", Some("Kolorowe kafelki albo zwykła lista"), segmented("set-favs", favs, t), t),
                 separator(t),
                 line("Pasek tytułu", Some("Zmiana działa po ponownym uruchomieniu"), segmented("set-titlebar", bars, t), t),
+                separator(t),
+                line(
+                    "Płynne animacje",
+                    Some("Menu, okna, panele i zmiana folderu; wyłączone = wszystko od razu"),
+                    checkbox("set-anim", if s.layout.animations { "Włączone" } else { "Wyłączone" }, s.layout.animations, t)
+                        .on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.animations = !s.layout.animations)))
+                        .into_any_element(),
+                    t,
+                ),
             ],
             t,
         ));

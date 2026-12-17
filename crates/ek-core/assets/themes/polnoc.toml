@@ -1,0 +1,20 @@
+# Północ — bardzo ciemny granat nocnego nieba ze złotym akcentem.
+name = "Północ"
+radius = 8.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#0a0f1e"
+bg_elevated = "#121a2f"
+sidebar = "#070b16"
+text = "#e7ebf6"
+text_muted = "#8c96b2"
+accent = "#e6b84f"
+accent_text = "#1b1300"
+border = "#1f2842"
+selection = "#1e2a45"
+hover = "#141c31"
+danger = "#ff7272"

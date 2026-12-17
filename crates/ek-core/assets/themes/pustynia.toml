@@ -1,0 +1,20 @@
+# Pustynia — ciepły, jasny piasek z terakotowym akcentem.
+name = "Pustynia"
+radius = 8.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#f8f1e5"
+bg_elevated = "#fffaf2"
+sidebar = "#eee2cd"
+text = "#2e2418"
+text_muted = "#6c5d48"
+accent = "#a5561b"
+accent_text = "#ffffff"
+border = "#e1d2b9"
+selection = "#ecd9bb"
+hover = "#f1e6d3"
+danger = "#b3261e"

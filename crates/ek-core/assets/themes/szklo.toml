@@ -1,0 +1,25 @@
+# Szkło — jasne „Liquid Glass” w stylu iOS 26: mleczna, półprzezroczysta biel na rozmytym tle,
+# duże zaokrąglenia, jasna krawędź na kartach i menu, systemowy błękit jako akcent.
+# Wybrany w galerii włącza tło „Rozmyte” (na Windows 11 widać przez nie pulpit).
+name = "Szkło"
+radius = 14.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 30.0
+glass = true
+backdrop = "blur"
+surface_opacity = 0.72
+
+[colors]
+bg = "#f6f8fc"
+bg_elevated = "#ffffff"
+sidebar = "#e8edf5"
+text = "#1c1c1e"
+text_muted = "#5c6270"
+accent = "#0a66d8"
+accent_text = "#ffffff"
+border = "#d9dee8"
+selection = "#d6e5fa"
+hover = "#ebeff6"
+danger = "#c9182b"

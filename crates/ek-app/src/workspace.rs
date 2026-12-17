@@ -3,7 +3,7 @@ use crate::actions::*;
 use crate::folder::{FolderView, drive_entries};
 use crate::platform;
 use crate::text_input::{InputEvent, TextInput};
-use crate::theme::tokens;
+use crate::theme::{Raised, tokens};
 use ek_core::settings::{self, Settings, Theme};
 use ek_core::{
     CancelToken, DriveKind, Entry, JobEvent, JobQueue, ListEvent, Op, OpKind, Priority,
@@ -1151,10 +1151,20 @@ impl Render for Workspace {
         let main = div().flex().flex_col().flex_1().min_w_0().h_full();
         let main = match self.settings_page.clone() {
             Some(page) => main.child(page),
-            None => main
-                .child(self.render_toolbar(window, cx))
-                .child(self.render_file_list(window, cx))
-                .when(layout.status_bar, |d| d.child(self.render_status(cx))),
+            None => {
+                // Folder or tab change: the list fades in (one opacity on the container, never per row).
+                let list_key = crate::anim::key((self.active_id(), self.current_dir()));
+                let list = div().flex().flex_col().flex_1().min_h_0().child(self.render_file_list(window, cx));
+                main.child(self.render_toolbar(window, cx))
+                    .child(crate::anim::enter(
+                        list,
+                        crate::anim::id("list-fade", list_key),
+                        &t,
+                        crate::anim::CONTENT,
+                        |d, v| d.opacity(crate::anim::fade(v, 0.35)),
+                    ))
+                    .when(layout.status_bar, |d| d.child(self.render_status(cx)))
+            }
         };
         // Card style: the list sits on a raised rounded surface over the window chrome.
         let main = if card {
@@ -1172,8 +1182,7 @@ impl Render for Workspace {
                     main.rounded(t.radius * 1.6)
                         .bg(t.bg)
                         .border_1()
-                        .border_color(t.border)
-                        .shadow_sm()
+                        .raised(&t, crate::theme::Elevation::Low)
                         .overflow_hidden(),
                 )
                 .into_any_element()
@@ -1201,6 +1210,7 @@ impl Render for Workspace {
             .bg(if card { t.sidebar } else { t.bg })
             .text_color(t.text)
             .font_family(t.font_family.clone())
+            .when_some(t.font_weight, |d, w| d.font_weight(w))
             .text_size(t.font_size)
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|ws, _, _, cx| {
                 if ws.menu.take().is_some() | ws.dropdown.take().is_some() {
