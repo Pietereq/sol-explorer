@@ -594,8 +594,9 @@ impl Workspace {
                         cx.notify();
                     }
                 }))
+                // Hover already opened it; a click must not toggle it shut again.
                 .on_click(cx.listener(move |ws, _, _, cx| {
-                    ws.vs.menu_sub = if ws.vs.menu_sub == Some(which) { None } else { Some(which) };
+                    ws.vs.menu_sub = Some(which);
                     cx.notify();
                 }))
                 .children(sub)
