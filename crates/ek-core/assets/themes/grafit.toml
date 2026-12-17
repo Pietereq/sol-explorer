@@ -1,0 +1,20 @@
+# Grafit — neutral dark gray with a warm amber accent.
+name = "Grafit"
+radius = 6.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#1e1e1f"
+bg_elevated = "#272728"
+sidebar = "#19191a"
+text = "#e6e6e6"
+text_muted = "#9b9b9d"
+accent = "#e0a54a"
+accent_text = "#1a1712"
+border = "#343436"
+selection = "#45392a"
+hover = "#29292b"
+danger = "#f07167"
