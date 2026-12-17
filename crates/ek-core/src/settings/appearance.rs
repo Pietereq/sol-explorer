@@ -246,7 +246,8 @@ pub fn effective_theme(themes: &[Theme], manual_theme: &str, a: &Appearance, sys
     }
     if a.backdrop != Backdrop::Solid {
         let op = (a.surface_opacity.clamp(0.4, 1.0) * 255.0).round() as u8;
-        c.bg = with_alpha(c.bg, op);
+        // The list card stays mostly opaque; the chrome (sidebar, title bar) shows the backdrop.
+        c.bg = with_alpha(c.bg, (op as f32 + (255.0 - op as f32) * 0.65).round() as u8);
         c.sidebar = with_alpha(c.sidebar, op);
         c.bg_elevated = with_alpha(c.bg_elevated, op.max(0xe0));
     }
@@ -317,7 +318,8 @@ mod tests {
         let a = Appearance { backdrop: Backdrop::Mica, surface_opacity: 0.5, ..Appearance::default() };
         let t = effective_theme(&themes, "Noc", &a, true);
         assert_eq!(t.colors.sidebar.a(), 128);
-        assert_eq!(t.colors.bg.a(), 128);
+        // the file list card stays mostly opaque so text keeps its contrast (Arke-like)
+        assert!(t.colors.bg.a() >= 0xd0, "bg alpha {}", t.colors.bg.a());
         // elevated surfaces (cards, menus) stay mostly opaque for legibility
         assert!(t.colors.bg_elevated.a() >= 0xe0);
     }
