@@ -5,8 +5,8 @@ use crate::platform;
 use crate::theme::{Tokens, tokens};
 use crate::workspace::Workspace;
 use ek_core::format_size;
-use ek_core::settings::{FavoritesStyle, SidebarSection};
-use gpui::{AnyElement, Context, Hsla, MouseButton, SharedString, Window, div, prelude::*, px, relative, rgb};
+use ek_core::settings::{FavoritesStyle, SidebarSection, TabsPosition};
+use gpui::{AnyElement, Context, ExternalPaths, Hsla, MouseButton, SharedString, Stateful, Div, Window, div, prelude::*, px, relative, rgb};
 use std::path::{Path, PathBuf};
 
 /// Icon and color for well-known folders (colored like Windows' own), else a plain folder.
@@ -38,10 +38,25 @@ fn section_title(title: &str, ic: &'static str, t: &Tokens) -> impl IntoElement 
 }
 
 impl Workspace {
+    /// Files dragged onto a sidebar item (tab, favorite, drive) are copied/moved into its folder
+    /// with Explorer's rules (same drive = move, other drive = copy, Ctrl/Shift override).
+    fn drop_target(&self, el: Stateful<Div>, target: PathBuf, t: &Tokens, cx: &mut Context<Self>) -> Stateful<Div> {
+        if target.as_os_str().is_empty() {
+            return el;
+        }
+        let accent = t.accent;
+        let sel = t.selection;
+        el.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(sel).border_1().border_color(accent))
+            .on_drop(cx.listener(move |ws, ev: &ExternalPaths, w, cx| {
+                cx.stop_propagation();
+                ws.handle_drop(ev.paths().to_vec(), target.clone(), w, cx)
+            }))
+    }
+
     fn place_item(&self, id: SharedString, label: String, ic: &'static str, color: Hsla, path: PathBuf, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let active = self.current_dir() == path;
         let p2 = path.clone();
-        div()
+        let el = div()
             .id(id)
             .mx(t.sp_half())
             .px(t.spacing)
@@ -55,64 +70,63 @@ impl Workspace {
             .when(!active, |d| d.hover(|s| s.bg(t.hover)))
             .child(icon(ic, px(16.), color))
             .child(div().flex_1().truncate().child(label))
-            .on_click(cx.listener(move |ws, _, _, cx| ws.navigate(path.clone(), cx)))
-            .on_mouse_down(MouseButton::Middle, cx.listener(move |ws, _, _, cx| ws.open_tab(p2.clone(), cx)))
-            .into_any_element()
+            .on_click(cx.listener({
+                let path = path.clone();
+                move |ws, _, _, cx| ws.navigate(path.clone(), cx)
+            }))
+            .on_mouse_down(MouseButton::Middle, cx.listener(move |ws, _, _, cx| ws.open_tab(p2.clone(), cx)));
+        self.drop_target(el, path, t, cx).into_any_element()
     }
 
     fn render_favorite_tiles(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let current = self.current_dir();
-        div()
-            .px(t.sp_half())
-            .flex()
-            .flex_wrap()
-            .children(self.settings.favorites.clone().into_iter().enumerate().map(|(i, f)| {
-                let (ic, color) = folder_look(&f, t);
-                let active = current == f;
-                let label = platform::display_name(&f);
-                let p2 = f.clone();
-                div()
-                    .id(SharedString::from(format!("fav-{i}")))
-                    .w(relative(1. / 3.))
-                    .py(t.sp_half())
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(4.))
-                    .rounded(t.radius)
-                    .cursor_pointer()
-                    .when(active, |d| d.bg(t.selection))
-                    .when(!active, |d| d.hover(|s| s.bg(t.hover)))
-                    .child(
-                        div()
-                            .size(px(30.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(t.radius)
-                            .bg(color.opacity(if t.dark { 0.18 } else { 0.13 }))
-                            .child(icon(ic, px(17.), color)),
-                    )
-                    .child(div().w_full().px_1().text_center().truncate().text_size(t.font_size * 0.82).child(label))
-                    .on_click(cx.listener(move |ws, _, _, cx| ws.navigate(f.clone(), cx)))
-                    .on_mouse_down(MouseButton::Middle, cx.listener(move |ws, _, _, cx| ws.open_tab(p2.clone(), cx)))
-            }))
-            .into_any_element()
+        let mut grid = div().px(t.sp_half()).flex().flex_wrap();
+        for (i, f) in self.settings.favorites.clone().into_iter().enumerate() {
+            let (ic, color) = folder_look(&f, t);
+            let active = current == f;
+            let label = platform::display_name(&f);
+            let p2 = f.clone();
+            let nav = f.clone();
+            let tile = div()
+                .id(SharedString::from(format!("fav-{i}")))
+                .w(relative(1. / 3.))
+                .py(t.sp_half())
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(4.))
+                .rounded(t.radius)
+                .cursor_pointer()
+                .when(active, |d| d.bg(t.selection))
+                .when(!active, |d| d.hover(|s| s.bg(t.hover)))
+                .child(
+                    div()
+                        .size(px(30.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(t.radius)
+                        .bg(color.opacity(if t.dark { 0.18 } else { 0.13 }))
+                        .child(icon(ic, px(17.), color)),
+                )
+                .child(div().w_full().px_1().text_center().truncate().text_size(t.font_size * 0.82).child(label))
+                .on_click(cx.listener(move |ws, _, _, cx| ws.navigate(nav.clone(), cx)))
+                .on_mouse_down(MouseButton::Middle, cx.listener(move |ws, _, _, cx| ws.open_tab(p2.clone(), cx)));
+            grid = grid.child(self.drop_target(tile, f, t, cx));
+        }
+        grid.into_any_element()
     }
 
     fn render_tabs(&self, t: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let active = self.active_id();
-        let mut out: Vec<AnyElement> = self
-            .tabs
-            .tabs
-            .iter()
-            .map(|tab| {
-                let id = tab.id;
-                let dir = tab.history.current().to_path_buf();
+        let tabs: Vec<(u64, PathBuf)> = self.tabs.tabs.iter().map(|tab| (tab.id, tab.history.current().to_path_buf())).collect();
+        let mut out: Vec<AnyElement> = tabs
+            .into_iter()
+            .map(|(id, dir)| {
                 let name = platform::display_name(&dir);
                 let (ic, color) = if dir.as_os_str().is_empty() { ("monitor", t.text_muted) } else { folder_look(&dir, t) };
                 let is_active = id == active;
-                div()
+                let el = div()
                     .id(SharedString::from(format!("tab-{id}")))
                     .group("tab")
                     .mx(t.sp_half())
@@ -143,8 +157,9 @@ impl Workspace {
                         )
                     })
                     .on_click(cx.listener(move |ws, _, _, cx| ws.activate_tab(id, cx)))
-                    .on_mouse_down(MouseButton::Middle, cx.listener(move |ws, _, _, cx| ws.close_tab(id, cx)))
-                    .into_any_element()
+                    .on_mouse_down(MouseButton::Middle, cx.listener(move |ws, _, _, cx| ws.close_tab(id, cx)));
+                // Drop files on a tab = copy/move them into that tab's folder.
+                self.drop_target(el, dir, t, cx).into_any_element()
             })
             .collect();
         out.push(
@@ -187,8 +202,8 @@ impl Workspace {
                 _ => "hard-drive",
             };
             let path = d.root.clone();
-            out.push(
-                div()
+            let drop_path = d.root.clone();
+            let el = div()
                     .id(SharedString::from(format!("drive-{i}")))
                     .mx(t.sp_half())
                     .px(t.spacing)
@@ -220,9 +235,8 @@ impl Workspace {
                                 )
                             }),
                     )
-                    .on_click(cx.listener(move |ws, _, _, cx| ws.navigate(path.clone(), cx)))
-                    .into_any_element(),
-            );
+                    .on_click(cx.listener(move |ws, _, _, cx| ws.navigate(path.clone(), cx)));
+            out.push(self.drop_target(el, drop_path, t, cx).into_any_element());
         }
         out
     }
@@ -240,9 +254,10 @@ impl Workspace {
             .pb(t.spacing);
         for s in self.settings.layout.sidebar_sections.clone() {
             match s {
-                SidebarSection::Tabs => {
+                SidebarSection::Tabs if self.settings.layout.tabs_position == TabsPosition::InList => {
                     col = col.child(section_title("Karty", "layers", &t)).children(self.render_tabs(&t, cx));
                 }
+                SidebarSection::Tabs => {}
                 SidebarSection::Favorites => {
                     col = col.child(section_title("Ulubione", "star", &t));
                     if self.settings.appearance.favorites_style == FavoritesStyle::Tiles {
@@ -269,6 +284,7 @@ impl Workspace {
                 }
             }
         }
+        let tabs_el = if self.settings.layout.tabs_position == TabsPosition::Bottom { self.render_tabs(&t, cx) } else { vec![] };
         let mut side = div()
             .flex()
             .flex_col()
@@ -278,6 +294,22 @@ impl Workspace {
             // In card style the sidebar sits on the window chrome; flat style keeps a divider.
             .when(!card, |d| d.bg(t.sidebar).border_color(t.border))
             .child(col)
+            .when(self.settings.layout.tabs_position == TabsPosition::Bottom, |d| {
+                // Tabs pinned at the bottom (Arke-like): favorites stay on top.
+                d.child(
+                    div()
+                        .id("sidebar-tabs-bottom")
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .max_h(relative(0.45))
+                        .overflow_y_scroll()
+                        .border_t_1()
+                        .border_color(t.border)
+                        .child(section_title("Karty", "layers", &t))
+                        .children(tabs_el),
+                )
+            })
             .child(
                 div()
                     .id("sidebar-settings")

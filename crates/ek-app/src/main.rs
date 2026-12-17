@@ -3,6 +3,7 @@
 
 mod actions;
 mod assets;
+mod commandbar;
 mod titlebar;
 mod dnd;
 mod file_list;

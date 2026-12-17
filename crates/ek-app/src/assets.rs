@@ -9,6 +9,15 @@ macro_rules! icons {
 }
 
 static ICONS: &[(&str, &[u8])] = icons!(
+    "arrow-up-down",
+    "layout-list",
+    "layout-grid",
+    "ellipsis",
+    "file-plus",
+    "list",
+    "rows-3",
+    "grid-2x2",
+    "square-check-big",
     "app-window",
     "arrow-left",
     "arrow-right",
@@ -99,6 +108,7 @@ mod tests {
             include_str!("sidebar.rs"),
             include_str!("titlebar.rs"),
             include_str!("jobs_panel.rs"),
+            include_str!("commandbar.rs"),
             include_str!("settings_view/look.rs"),
             include_str!("settings_view/appearance.rs"),
         ]

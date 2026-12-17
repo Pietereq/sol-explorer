@@ -2,7 +2,7 @@
 use super::{SettingsPage, button, checkbox, choice, disabled, heading, note, row, stepper};
 use crate::theme::Tokens;
 use ek_core::settings::layout::{MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH};
-use ek_core::settings::{Column, ColumnKind, Settings, Side, SidebarSection, ToolbarButton};
+use ek_core::settings::{Column, ColumnKind, Settings, Side, SidebarSection, TabsPosition, ToolbarButton, ToolbarStyle};
 use gpui::{AnyElement, ClickEvent, Context, SharedString, Window, div, prelude::*};
 
 /// Moves the item whose key is `key` one place up or down. The first `pinned` items never
@@ -141,6 +141,14 @@ impl SettingsPage {
         };
         out.push(row("Szerokość", t).child(stepper("set-sidebar-width", format!("{:.0} px", l.sidebar_width), t, width(-20.), width(20.))).into_any_element());
 
+        out.push(
+            row("Karty", t)
+                .child(choice("set-tabs-bottom", "Przypięte na dole", l.tabs_position == TabsPosition::Bottom, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.tabs_position = TabsPosition::Bottom))))
+                .child(choice("set-tabs-list", "Jako sekcja", l.tabs_position == TabsPosition::InList, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.tabs_position = TabsPosition::InList))))
+                .into_any_element(),
+        );
+        out.push(note("Sekcje (np. „Ostatnie”) wyłączysz i ułożysz poniżej.", t));
+
         out.push(heading("Sekcje panelu bocznego", t));
         let secs = rows(&l.sidebar_sections, &SidebarSection::ALL);
         let n_shown = l.sidebar_sections.len();
@@ -155,6 +163,14 @@ impl SettingsPage {
                 cx,
             ));
         }
+
+        out.push(heading("Pasek narzędzi", t));
+        out.push(
+            row("Styl", t)
+                .child(choice("set-tbstyle-icons", "Ikony", l.toolbar_style == ToolbarStyle::Icons, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.toolbar_style = ToolbarStyle::Icons))))
+                .child(choice("set-tbstyle-cmd", "Pasek poleceń (jak w Windows)", l.toolbar_style == ToolbarStyle::CommandBar, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.toolbar_style = ToolbarStyle::CommandBar))))
+                .into_any_element(),
+        );
 
         out.push(heading("Przyciski paska narzędzi", t));
         let btns = rows(&l.toolbar, &ToolbarButton::ALL);

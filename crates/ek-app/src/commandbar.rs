@@ -1,0 +1,320 @@
+//! Windows 11 style command bar ("Nowy ▾ | ✂ ⧉ 📋 ✎ 🗑 | Sortuj ▾ | Wyświetl ▾ | ⋯"),
+//! an alternative to the icon toolbar (Ustawienia → Układ → Pasek narzędzi).
+use crate::assets::icon;
+use crate::theme::{Tokens, tokens};
+use crate::workspace::Workspace;
+use ek_core::{GroupBy, SortKey, SortSpec, ViewLevel};
+use gpui::{
+    AnyElement, ClickEvent, Context, Pixels, Point, SharedString, Window, anchored, deferred, div,
+    prelude::*, px,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropdownKind {
+    New,
+    Sort,
+    View,
+    More,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropAction {
+    NewFolder,
+    NewTextFile,
+    SortBy(SortKey),
+    Ascending(bool),
+    Group(GroupBy),
+    View(ViewLevel),
+    ToggleHidden,
+    SelectAll,
+    InvertSelection,
+    Properties,
+    Settings,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DropItem {
+    Item { label: &'static str, icon: Option<&'static str>, checked: bool, action: DropAction },
+    Header(&'static str),
+    Separator,
+}
+
+pub struct Dropdown {
+    pub kind: DropdownKind,
+    pub anchor: Point<Pixels>,
+}
+
+/// What a dropdown shows for the current tab state (pure, tested).
+pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group: GroupBy, show_hidden: bool) -> Vec<DropItem> {
+    use DropItem::*;
+    let item = |label, icon, checked, action| Item { label, icon, checked, action };
+    match kind {
+        DropdownKind::New => vec![
+            item("Folder", Some("folder-plus"), false, DropAction::NewFolder),
+            item("Dokument tekstowy", Some("file-plus"), false, DropAction::NewTextFile),
+        ],
+        DropdownKind::Sort => {
+            let mut v: Vec<DropItem> = [SortKey::Name, SortKey::Modified, SortKey::Kind, SortKey::Size]
+                .into_iter()
+                .map(|k| item(sort_label(k), None, sort.key == k, DropAction::SortBy(k)))
+                .collect();
+            v.push(Separator);
+            v.push(item("Rosnąco", None, sort.ascending, DropAction::Ascending(true)));
+            v.push(item("Malejąco", None, !sort.ascending, DropAction::Ascending(false)));
+            v.push(Separator);
+            v.push(Header("Grupuj według"));
+            v.extend(GroupBy::ALL.into_iter().map(|g| item(g.label(), None, g == group, DropAction::Group(g))));
+            v
+        }
+        DropdownKind::View => {
+            let mut v: Vec<DropItem> = ViewLevel::ALL
+                .into_iter()
+                .map(|l| {
+                    let ic = match l {
+                        ViewLevel::Details => "layout-list",
+                        ViewLevel::List => "list",
+                        ViewLevel::Tiles => "rows-3",
+                        ViewLevel::MediumIcons => "grid-2x2",
+                        _ => "layout-grid",
+                    };
+                    item(l.label(), Some(ic), l == view, DropAction::View(l))
+                })
+                .collect();
+            v.push(Separator);
+            v.push(item("Ukryte elementy", Some("eye"), show_hidden, DropAction::ToggleHidden));
+            v
+        }
+        DropdownKind::More => vec![
+            item("Zaznacz wszystko", Some("square-check-big"), false, DropAction::SelectAll),
+            item("Odwróć zaznaczenie", None, false, DropAction::InvertSelection),
+            Separator,
+            item("Właściwości", None, false, DropAction::Properties),
+            item("Ustawienia", Some("settings"), false, DropAction::Settings),
+        ],
+    }
+}
+
+impl Workspace {
+    fn open_dropdown(&mut self, kind: DropdownKind, ev: &ClickEvent, cx: &mut Context<Self>) {
+        let was = self.dropdown.as_ref().map(|d| d.kind);
+        self.dropdown = (was != Some(kind)).then(|| Dropdown { kind, anchor: ev.position() });
+        self.menu = None;
+        cx.notify();
+    }
+
+    pub fn run_drop_action(&mut self, a: DropAction, window: &mut Window, cx: &mut Context<Self>) {
+        self.dropdown = None;
+        let id = self.active_id();
+        match a {
+            DropAction::NewFolder => self.new_folder(cx),
+            DropAction::NewTextFile => self.new_text_file(cx),
+            DropAction::SortBy(k) => {
+                self.tabs.active_tab_mut().sort.key = k;
+                self.recompute(id, cx);
+            }
+            DropAction::Ascending(asc) => {
+                self.tabs.active_tab_mut().sort.ascending = asc;
+                self.recompute(id, cx);
+            }
+            DropAction::Group(g) => self.set_group(g, cx),
+            DropAction::View(v) => self.set_view(v, cx),
+            DropAction::ToggleHidden => self.toggle_hidden(cx),
+            DropAction::SelectAll => {
+                let entries = self.active_view().map(|v| v.visible_entries()).unwrap_or_default();
+                self.tabs.active_tab_mut().selection.select_all(&entries);
+            }
+            DropAction::InvertSelection => {
+                let entries = self.active_view().map(|v| v.visible_entries()).unwrap_or_default();
+                let sel = &mut self.tabs.active_tab_mut().selection;
+                let before: std::collections::HashSet<_> = sel.paths().into_iter().collect();
+                sel.clear();
+                for e in entries.iter().filter(|e| !before.contains(&e.path)) {
+                    sel.toggle(e.path.clone());
+                }
+            }
+            DropAction::Properties => {
+                let mut p = self.selected_paths();
+                if p.is_empty() {
+                    p.push(self.current_dir());
+                }
+                ek_shell::reveal_properties(&p);
+            }
+            DropAction::Settings => self.toggle_settings(window, cx),
+        }
+        cx.notify();
+    }
+
+    fn cmd_button(&self, id: &'static str, ic: &'static str, label: Option<&'static str>, enabled: bool, dropdown: bool, t: &Tokens) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .h(px(32.))
+            .px(t.spacing)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(t.sp_half())
+            .rounded(t.radius)
+            .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(t.hover)))
+            .when(!enabled, |d| d.opacity(0.4))
+            .child(icon(ic, px(16.), t.text))
+            .when_some(label, |d, l| d.child(l))
+            .when(dropdown, |d| d.child(icon("chevron-down", px(12.), t.text_muted)))
+    }
+
+    /// The command bar row (below the path bar).
+    pub fn render_command_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        let has_sel = !self.tabs.active_tab().selection.is_empty();
+        let in_folder = !self.current_dir().as_os_str().is_empty();
+        let tab = self.tabs.active_tab();
+        let view_icon = match tab.view {
+            ViewLevel::Details => "layout-list",
+            ViewLevel::List => "list",
+            ViewLevel::Tiles => "rows-3",
+            _ => "layout-grid",
+        };
+        let sep = || div().w(px(1.)).h(px(20.)).mx(t.sp_half()).bg(t.border);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .px(t.spacing)
+            .py(t.sp_half())
+            .border_b_1()
+            .border_color(t.border)
+            .child(
+                self.cmd_button("cb-new", "plus", Some("Nowy"), in_folder, true, &t)
+                    .on_click(cx.listener(|ws, ev, _, cx| ws.open_dropdown(DropdownKind::New, ev, cx))),
+            )
+            .child(sep())
+            .child(self.cmd_button("cb-cut", "scissors", None, has_sel, false, &t).on_click(cx.listener(|ws, _, _, cx| {
+                ws.copy(true);
+                cx.notify()
+            })))
+            .child(self.cmd_button("cb-copy", "copy", None, has_sel, false, &t).on_click(cx.listener(|ws, _, _, cx| {
+                ws.copy(false);
+                cx.notify()
+            })))
+            .child(self.cmd_button("cb-paste", "clipboard-paste", None, in_folder, false, &t).on_click(cx.listener(|ws, _, _, cx| ws.paste(cx))))
+            .child(self.cmd_button("cb-rename", "pencil", None, has_sel, false, &t).on_click(cx.listener(|ws, _, w, cx| ws.begin_rename(w, cx))))
+            .child(self.cmd_button("cb-delete", "trash-2", None, has_sel, false, &t).on_click(cx.listener(|ws, _, _, cx| ws.delete(false, cx))))
+            .child(sep())
+            .child(
+                self.cmd_button("cb-sort", "arrow-up-down", Some("Sortuj"), true, true, &t)
+                    .on_click(cx.listener(|ws, ev, _, cx| ws.open_dropdown(DropdownKind::Sort, ev, cx))),
+            )
+            .child(
+                self.cmd_button("cb-view", view_icon, Some("Wyświetl"), true, true, &t)
+                    .on_click(cx.listener(|ws, ev, _, cx| ws.open_dropdown(DropdownKind::View, ev, cx))),
+            )
+            .child(sep())
+            .child(
+                self.cmd_button("cb-more", "ellipsis", None, true, false, &t)
+                    .on_click(cx.listener(|ws, ev, _, cx| ws.open_dropdown(DropdownKind::More, ev, cx))),
+            )
+    }
+
+    pub fn render_dropdown(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let d = self.dropdown.as_ref()?;
+        let t = tokens(cx).clone();
+        let tab = self.tabs.active_tab();
+        let items = dropdown_items(d.kind, tab.sort, tab.view, tab.group, self.settings.show_hidden);
+        let mut col = div()
+            .id("cb-dropdown")
+            .min_w(px(220.))
+            .p(t.sp_half())
+            .rounded(t.radius)
+            .bg(t.bg_elevated)
+            .border_1()
+            .border_color(t.border)
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        for (i, it) in items.into_iter().enumerate() {
+            col = match it {
+                DropItem::Separator => col.child(div().my(px(3.)).h(px(1.)).bg(t.border)),
+                DropItem::Header(h) => col.child(div().px(t.spacing).pt(t.sp_half()).pb(px(2.)).text_size(t.font_size * 0.82).text_color(t.text_muted).child(h)),
+                DropItem::Item { label, icon: ic, checked, action } => col.child(
+                    div()
+                        .id(SharedString::from(format!("cb-item-{i}")))
+                        .h(t.row_height)
+                        .px(t.spacing)
+                        .flex()
+                        .items_center()
+                        .gap(t.spacing)
+                        .rounded(t.radius / 1.5)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t.hover))
+                        .child(div().w(px(16.)).flex_none().when_some(ic, |d, n| d.child(icon(n, px(16.), t.text_muted))))
+                        .child(div().flex_1().child(label))
+                        .child(div().w(px(14.)).flex_none().when(checked, |d| d.child(icon("check", px(14.), t.accent))))
+                        .on_click(cx.listener(move |ws, _, w, cx| ws.run_drop_action(action, w, cx))),
+                ),
+            };
+        }
+        Some(deferred(anchored().position(d.anchor).snap_to_window_with_margin(px(8.)).child(div().mt(px(6.)).child(col))).with_priority(1).into_any_element())
+    }
+}
+
+fn sort_label(k: SortKey) -> &'static str {
+    match k {
+        SortKey::Name => "Nazwa",
+        SortKey::Size => "Rozmiar",
+        SortKey::Modified => "Data modyfikacji",
+        SortKey::Kind => "Typ",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checked(items: &[DropItem]) -> Vec<DropAction> {
+        items
+            .iter()
+            .filter_map(|i| match i {
+                DropItem::Item { checked: true, action, .. } => Some(*action),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn view_menu_lists_every_level_and_checks_the_current_one() {
+        let items = dropdown_items(DropdownKind::View, SortSpec::default(), ViewLevel::LargeIcons, GroupBy::None, true);
+        let views: Vec<_> = items
+            .iter()
+            .filter_map(|i| match i {
+                DropItem::Item { action: DropAction::View(v), .. } => Some(*v),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(views, ViewLevel::ALL.to_vec());
+        assert_eq!(checked(&items), vec![DropAction::View(ViewLevel::LargeIcons), DropAction::ToggleHidden]);
+    }
+
+    #[test]
+    fn sort_menu_checks_key_direction_and_group() {
+        let sort = SortSpec { key: SortKey::Size, ascending: false, dirs_first: true };
+        let items = dropdown_items(DropdownKind::Sort, sort, ViewLevel::Details, GroupBy::Modified, false);
+        assert_eq!(
+            checked(&items),
+            vec![DropAction::SortBy(SortKey::Size), DropAction::Ascending(false), DropAction::Group(GroupBy::Modified)]
+        );
+    }
+
+    #[test]
+    fn new_menu_offers_folder_and_text_file() {
+        let items = dropdown_items(DropdownKind::New, SortSpec::default(), ViewLevel::Details, GroupBy::None, false);
+        let actions: Vec<_> = items
+            .iter()
+            .filter_map(|i| match i {
+                DropItem::Item { action, .. } => Some(*action),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(actions, vec![DropAction::NewFolder, DropAction::NewTextFile]);
+    }
+}

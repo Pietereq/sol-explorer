@@ -171,8 +171,9 @@ impl Workspace {
         let toolbar = self.settings.layout.toolbar.clone();
         let is_nav = |b: &B| matches!(b, B::Back | B::Forward | B::Up | B::Refresh);
         let nav: Vec<AnyElement> = if custom { vec![] } else { toolbar.iter().filter(|b| is_nav(b)).map(|&b| self.tool_button(b, &t, cx)).collect() };
-        let rest: Vec<AnyElement> = toolbar.iter().filter(|b| !is_nav(b)).map(|&b| self.tool_button(b, &t, cx)).collect();
-        div()
+        let command_bar = self.settings.layout.toolbar_style == ek_core::settings::ToolbarStyle::CommandBar;
+        let rest: Vec<AnyElement> = if command_bar { vec![] } else { toolbar.iter().filter(|b| !is_nav(b)).map(|&b| self.tool_button(b, &t, cx)).collect() };
+        let path_row = div()
             .flex()
             .flex_none()
             .items_center()
@@ -203,7 +204,12 @@ impl Workspace {
                 )
             })
             .child(div().w(t.sp_half()))
-            .children(rest)
+            .children(rest);
+        if command_bar {
+            div().flex().flex_col().flex_none().child(path_row.border_b_0()).child(self.render_command_bar(cx)).into_any_element()
+        } else {
+            path_row.into_any_element()
+        }
     }
 }
 

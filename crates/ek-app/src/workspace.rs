@@ -87,6 +87,7 @@ pub struct Workspace {
     pending_rename: Option<PathBuf>,
     pub confirm: Option<Confirm>,
     pub menu: Option<ContextMenu>,
+    pub dropdown: Option<crate::commandbar::Dropdown>,
     pub system_dark: bool,
     applied_backdrop: Option<ek_core::settings::Backdrop>,
     pub drag_origin: Option<(Point<Pixels>, Arc<Path>)>,
@@ -153,6 +154,7 @@ impl Workspace {
             pending_rename: None,
             confirm: None,
             menu: None,
+            dropdown: None,
             system_dark: crate::theme::is_dark(window.appearance()),
             applied_backdrop: None,
             drag_origin: None,
@@ -694,6 +696,47 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Switch the active tab's view (zoom ladder level).
+    pub fn set_view(&mut self, v: ek_core::ViewLevel, cx: &mut Context<Self>) {
+        self.tabs.active_tab_mut().view = v;
+        cx.notify();
+    }
+
+    /// Group the active tab's entries.
+    pub fn set_group(&mut self, g: ek_core::GroupBy, cx: &mut Context<Self>) {
+        self.tabs.active_tab_mut().group = g;
+        let id = self.active_id();
+        self.recompute(id, cx);
+    }
+
+    /// Create an empty "Nowy dokument tekstowy.txt" off the UI thread, then rename it inline.
+    pub fn new_text_file(&mut self, cx: &mut Context<Self>) {
+        let dir = self.current_dir();
+        if dir.as_os_str().is_empty() {
+            return;
+        }
+        let task = cx.background_spawn(async move {
+            let name = unique_name(&dir, "Nowy dokument tekstowy.txt");
+            let path = dir.join(&name);
+            std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map(|_| path).map_err(|e| format!("Nie udało się utworzyć pliku: {e}"))
+        });
+        self._bg.push(cx.spawn(async move |this, cx| {
+            let res = task.await;
+            let _ = this.update(cx, |ws, cx| match res {
+                Ok(path) => {
+                    ws.pending_rename = Some(path.clone());
+                    if let Some(parent) = path.parent() {
+                        ws.reload_dir(&parent.to_path_buf(), cx);
+                    }
+                }
+                Err(e) => {
+                    ws.warnings.push(e);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     pub fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if is_this_pc(self) {
             return;
@@ -1160,7 +1203,7 @@ impl Render for Workspace {
             .font_family(t.font_family.clone())
             .text_size(t.font_size)
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|ws, _, _, cx| {
-                if ws.menu.take().is_some() {
+                if ws.menu.take().is_some() | ws.dropdown.take().is_some() {
                     cx.notify();
                 }
             }))
@@ -1172,7 +1215,8 @@ impl Render for Workspace {
             .children(self.render_jobs(cx))
             .children(self.render_warnings(cx))
             .children(self.render_confirm(cx))
-            .children(self.render_menu(window, cx));
+            .children(self.render_menu(window, cx))
+            .children(self.render_dropdown(cx));
         if self.settings_open() {
             // File actions must not act on the hidden list; ctrl-, closes the page, except
             // while a shortcut is being recorded (then the keystroke goes to the recorder).
