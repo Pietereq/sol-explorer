@@ -1,7 +1,7 @@
 //! File and folder icons from the system image list, as BGRA pixels.
 use std::path::Path;
 
-/// Square icon bitmap: `width * height * 4` bytes, rows top to bottom,
+/// Icon or thumbnail bitmap (icons are square): `width * height * 4` bytes, rows top to bottom,
 /// pixels B, G, R, A with straight (not premultiplied) alpha.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IconImage {
@@ -10,12 +10,19 @@ pub struct IconImage {
     pub bgra: Vec<u8>,
 }
 
-/// Extensions whose icon lives in the file itself: cached per path.
-const PER_FILE: [&str; 4] = ["exe", "lnk", "ico", "url"];
+/// Extensions whose icon lives in the file itself (or in what it points to): cached per path.
+/// `url`/`website`: site favicons; `lnk`/`appref-ms`: the target's icon (also Store/MSIX apps).
+const PER_FILE: [&str; 12] = ["exe", "lnk", "ico", "url", "msc", "appref-ms", "website", "cur", "ani", "scr", "cpl", "msi"];
+
+/// True when files with extension `ext` (lowercase, no dot) each have their own icon, so
+/// icons must be cached per path rather than per extension.
+pub fn icon_is_per_file(ext: &str) -> bool {
+    PER_FILE.contains(&ext)
+}
 
 /// Cache key: `<dir>` for folders, `.ext` (lowercase) for ordinary files,
 /// `<noext>` for files without extension, and the full lowercase path for
-/// exe/lnk/ico/url files and drive roots. The second field is true when the
+/// per-file icons (`icon_is_per_file`) and drive roots. The second field is true when the
 /// icon must be read from the item itself (disk access), false when the key
 /// alone determines it.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -54,6 +61,48 @@ pub(crate) fn fix_alpha(color: &mut [u8], mask: &[u8]) {
     for (c, m) in color.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
         c[3] = if m[0] == 0 && m[1] == 0 && m[2] == 0 { 255 } else { 0 };
     }
+}
+
+/// Shell bitmaps come either without alpha (all zero: opaque photo thumbnails) or with
+/// premultiplied alpha (icons). Turns both into straight alpha in place. Pixels whose
+/// colour exceeds their alpha cannot be premultiplied, so such images are left as they are.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn normalize_alpha(px: &mut [u8]) {
+    if px.chunks_exact(4).all(|p| p[3] == 0) {
+        for p in px.chunks_exact_mut(4) {
+            p[3] = 255;
+        }
+        return;
+    }
+    if !px.chunks_exact(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]) {
+        return;
+    }
+    for p in px.chunks_exact_mut(4) {
+        let a = p[3] as u32;
+        if a != 0 && a != 255 {
+            for c in &mut p[..3] {
+                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+}
+
+/// `src` (w × h) scaled to fit a `size` square, aspect kept, centred on transparency.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn fit_square(src: &[u8], w: u32, h: u32, size: u32) -> Vec<u8> {
+    if w == h {
+        return resize_bgra(src, w, h, size, size);
+    }
+    let (dw, dh) = if w > h { (size, (h as u64 * size as u64 / w.max(1) as u64).max(1) as u32) } else { ((w as u64 * size as u64 / h.max(1) as u64).max(1) as u32, size) };
+    let scaled = resize_bgra(src, w, h, dw, dh);
+    let mut out = vec![0u8; (size * size * 4) as usize];
+    let (ox, oy) = ((size - dw) / 2, (size - dh) / 2);
+    for y in 0..dh {
+        let s = (y * dw * 4) as usize;
+        let d = (((y + oy) * size + ox) * 4) as usize;
+        out[d..d + (dw * 4) as usize].copy_from_slice(&scaled[s..s + (dw * 4) as usize]);
+    }
+    out
 }
 
 /// Area-weighted resampling of a straight-alpha BGRA image (colour weighted
@@ -104,7 +153,8 @@ pub(crate) fn resize_bgra(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec
 
 /// Icon for `path` at `size_px` × `size_px`. Cached in memory by
 /// `icon_cache_key` and size, so most calls do no system work. On a cache
-/// miss for exe/lnk/ico/url the file is read: call from a background thread.
+/// miss for per-file icons the file is read: call from a worker thread,
+/// on Windows preferably `run_on_image_thread` (COM STA, which some icon handlers need).
 /// Non-Windows: `None`.
 pub fn icon_for(path: &Path, is_dir: bool, size_px: u32) -> Option<IconImage> {
     #[cfg(windows)]
@@ -119,11 +169,12 @@ pub fn icon_for(path: &Path, is_dir: bool, size_px: u32) -> Option<IconImage> {
 }
 
 #[cfg(windows)]
-mod win {
+pub(crate) mod win {
     use super::*;
-    use std::collections::HashMap;
+    use ek_core::Lru;
     use std::sync::{Mutex, OnceLock};
     use windows::core::PCWSTR;
+    use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
         HBITMAP, HDC,
@@ -131,28 +182,64 @@ mod win {
     use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_FLAGS_AND_ATTRIBUTES};
     use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
     use windows::Win32::UI::Shell::{
+        IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
         SHGetFileInfoW, SHGetImageList, SHFILEINFOW, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES, SHIL_EXTRALARGE, SHIL_JUMBO, SHIL_LARGE,
         SHIL_SMALL,
     };
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 
-    type Cache = Mutex<HashMap<(String, u32), Option<IconImage>>>;
+    /// Bounded: per-path keys (every exe/lnk seen) would otherwise grow without limit.
+    type Cache = Mutex<Lru<(String, u32), Option<IconImage>>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
+    const CACHE_ENTRIES: usize = 2048;
 
     pub(super) fn icon_for(path: &Path, is_dir: bool, size_px: u32) -> Option<IconImage> {
         let size_px = size_px.clamp(8, 256);
         let (key, per_file) = icon_cache_key(&path.to_string_lossy(), is_dir);
-        let cache = CACHE.get_or_init(Default::default);
+        let cache = CACHE.get_or_init(|| Mutex::new(Lru::new(CACHE_ENTRIES)));
         if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&(key.clone(), size_px)) {
             return hit.clone();
         }
         let img = load(path, &key, is_dir, per_file, size_px);
-        cache.lock().unwrap_or_else(|e| e.into_inner()).insert((key, size_px), img.clone());
+        cache.lock().unwrap_or_else(|e| e.into_inner()).insert((key, size_px), img.clone(), 1);
         img
     }
 
+    /// The shell's own picture of an item, as Explorer shows it: resolves `.lnk` targets
+    /// (also Store/MSIX apps), `.url` favicons, drive icons and overlays.
+    fn factory_icon(path: &Path, size_px: u32) -> Option<IconImage> {
+        let w = crate::util::wide_shell(path);
+        let f: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) }.ok()?;
+        let size = SIZE { cx: size_px as i32, cy: size_px as i32 };
+        let hbm = unsafe { f.GetImage(size, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK) }.ok()?;
+        let (bw, bh, mut px) = hbitmap_to_bgra(hbm)?;
+        if px.chunks_exact(4).all(|p| p[3] == 0 && p[0] == 0 && p[1] == 0 && p[2] == 0) {
+            return None; // blank: let SHGetFileInfo try
+        }
+        normalize_alpha(&mut px);
+        Some(IconImage { width: size_px, height: size_px, bgra: fit_square(&px, bw, bh, size_px) })
+    }
+
+    /// Top-down BGRA copy of a bitmap handed over by the shell; the bitmap is deleted.
+    pub(crate) fn hbitmap_to_bgra(hbm: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
+        let bmp = Bmp(hbm);
+        let (w, h) = bitmap_size(bmp.0)?;
+        let dc = Dc(unsafe { CreateCompatibleDC(None) });
+        if dc.0.is_invalid() {
+            return None;
+        }
+        let px = dib_bits(dc.0, bmp.0, w, h)?;
+        Some((w, h, px))
+    }
+
     fn load(path: &Path, key: &str, is_dir: bool, per_file: bool, size_px: u32) -> Option<IconImage> {
-        crate::util::ensure_com(false);
+        // STA when this is a fresh worker thread (the image pool already is one).
+        crate::util::ensure_com(true);
+        if per_file {
+            if let Some(i) = factory_icon(path, size_px) {
+                return Some(i);
+            }
+        }
         // Index into the system image list. Generic icons come from a fake
         // name + attributes (no disk access); per-file icons read the file.
         let name: Vec<u16> = if per_file {
@@ -279,6 +366,11 @@ mod tests {
         assert_eq!(icon_cache_key(r"C:\x\skrót.lnk", false), (r"c:\x\skrót.lnk".to_string(), true));
         assert!(icon_cache_key(r"C:\x\a.ico", false).1);
         assert!(icon_cache_key(r"C:\x\a.url", false).1);
+        for ext in ["url", "lnk", "exe", "ico", "msc", "appref-ms", "website"] {
+            assert!(icon_is_per_file(ext), "{ext}");
+            assert!(icon_cache_key(&format!(r"C:\x\a.{ext}"), false).1, "{ext}");
+        }
+        assert!(!icon_is_per_file("txt") && !icon_is_per_file("png"));
         assert_eq!(icon_cache_key(r"D:\", true), (r"d:\".to_string(), true), "drive roots have their own icons");
         assert_eq!(icon_cache_key(r"d:", true), (r"d:\".to_string(), true));
     }
@@ -294,6 +386,35 @@ mod tests {
         let mut c = vec![10, 20, 30, 128, 40, 50, 60, 0];
         fix_alpha(&mut c, &m);
         assert_eq!(c, vec![10, 20, 30, 128, 40, 50, 60, 0]);
+    }
+
+    #[test]
+    fn normalize_alpha_opaque_and_premultiplied() {
+        // no alpha at all: photo thumbnail → opaque
+        let mut a = vec![10, 20, 30, 0, 40, 50, 60, 0];
+        normalize_alpha(&mut a);
+        assert_eq!(a, vec![10, 20, 30, 255, 40, 50, 60, 255]);
+        // premultiplied half-transparent white → straight white
+        let mut b = vec![128, 128, 128, 128, 0, 0, 0, 0, 1, 2, 3, 255];
+        normalize_alpha(&mut b);
+        assert_eq!(b, vec![255, 255, 255, 128, 0, 0, 0, 0, 1, 2, 3, 255]);
+        // colour above alpha: already straight, untouched
+        let mut c = vec![200, 10, 10, 100];
+        normalize_alpha(&mut c);
+        assert_eq!(c, vec![200, 10, 10, 100]);
+    }
+
+    #[test]
+    fn fit_square_pads_wide_images() {
+        let src: Vec<u8> = [9u8, 9, 9, 255].repeat(4 * 2); // 4x2
+        let out = fit_square(&src, 4, 2, 4);
+        assert_eq!(out.len(), 4 * 4 * 4);
+        let alpha: Vec<u8> = out.chunks(4).map(|p| p[3]).collect();
+        // rows 0 and 3 transparent, rows 1–2 opaque
+        assert_eq!(&alpha[0..4], &[0; 4]);
+        assert_eq!(&alpha[4..12], &[255; 8]);
+        assert_eq!(&alpha[12..16], &[0; 4]);
+        assert_eq!(fit_square(&[1, 2, 3, 255], 1, 1, 2).len(), 16);
     }
 
     #[test]
