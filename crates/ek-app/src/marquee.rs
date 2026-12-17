@@ -29,6 +29,8 @@ pub struct MarqueeState {
     pub items: ItemBounds,
     /// The list viewport in window coordinates (from the last frame).
     pub viewport: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    /// Item the last single click landed on (a double click must hit the same one).
+    pub first_click: Option<Arc<Path>>,
 }
 
 pub struct Active {
@@ -74,12 +76,12 @@ impl Workspace {
 
     /// Left press on empty list space.
     pub(crate) fn begin_marquee(&mut self, pos: Point<Pixels>, ctrl: bool, shift: bool, cx: &mut Context<Self>) {
+        // Nothing changes on press: re-rendering the row under the pointer between
+        // press and release would swallow the row's click (and double clicks).
         let keep = ctrl || shift;
-        if !keep {
-            self.tabs.active_tab_mut().selection.clear();
-        }
         let base = if keep { self.tabs.active_tab().selection.paths() } else { Vec::new() };
-        let drag = Marquee::new((f32::from(pos.x), f32::from(pos.y)), self.list_scroll_y(), base, ctrl);
+        let mut drag = Marquee::new((f32::from(pos.x), f32::from(pos.y)), self.list_scroll_y(), base, ctrl);
+        drag.set_on_item(self.mq.items.borrow().iter().any(|(_, b)| b.contains(&pos)));
         // Ticks keep auto-scroll going and re-test items after the list scrolls.
         let tick = cx.spawn(async move |this, cx| {
             loop {
@@ -143,7 +145,7 @@ impl Workspace {
         let on_screen = items.iter().map(|(p, b)| (p, rect_of(b))).filter(|(_, r)| vp.as_ref().is_none_or(|v| v.intersects(r)));
         let changed = a.drag.update(&rect, on_screen);
         drop(items);
-        if changed {
+        if changed || !was {
             let sel = a.drag.selection();
             self.tabs.active_tab_mut().selection.set_paths(sel);
         }
@@ -153,7 +155,10 @@ impl Workspace {
     }
 
     pub(crate) fn end_marquee(&mut self, cx: &mut Context<Self>) {
-        if self.mq.drag.take().is_some() {
+        if let Some(a) = self.mq.drag.take() {
+            if a.drag.release_clears() {
+                self.tabs.active_tab_mut().selection.clear();
+            }
             cx.notify();
         }
     }

@@ -47,6 +47,7 @@ pub struct Marquee {
     toggle: bool,
     hits: IndexSet<Arc<Path>>,
     started: bool,
+    on_item: bool,
 }
 
 impl Marquee {
@@ -58,6 +59,7 @@ impl Marquee {
             toggle,
             hits: IndexSet::new(),
             started: false,
+            on_item: false,
         }
     }
 
@@ -79,6 +81,17 @@ impl Marquee {
 
     pub fn started(&self) -> bool {
         self.started
+    }
+
+    /// The press landed on an item (its own click handler selects it).
+    pub fn set_on_item(&mut self, on_item: bool) {
+        self.on_item = on_item;
+    }
+
+    /// What releasing the button does when the pointer never moved far enough
+    /// to draw a rectangle: a plain click on empty space clears the selection.
+    pub fn release_clears(&self) -> bool {
+        !self.started && !self.on_item && self.base.is_empty()
     }
 
     /// Re-test the items currently on screen against `rect`. Items that are
@@ -122,6 +135,20 @@ mod tests {
         assert!(!a.intersects(&Rect::from_origin_size(0.0, 20.0, 5.0, 5.0)));
         // A thin rectangle inside counts.
         assert!(a.intersects(&Rect::from_origin_size(3.0, 3.0, 1.0, 1.0)));
+    }
+
+    #[test]
+    fn release_without_drag_clears_only_for_plain_clicks_on_empty_space() {
+        let empty = Marquee::new((0.0, 0.0), 0.0, vec![], false);
+        assert!(empty.release_clears());
+        let mut on_item = Marquee::new((0.0, 0.0), 0.0, vec![], false);
+        on_item.set_on_item(true);
+        assert!(!on_item.release_clears(), "the item's click selects it; clearing would race it");
+        let ctrl = Marquee::new((0.0, 0.0), 0.0, vec![p("/a")], true);
+        assert!(!ctrl.release_clears(), "ctrl keeps the selection");
+        let mut dragged = Marquee::new((0.0, 0.0), 0.0, vec![], false);
+        dragged.track((50.0, 50.0), 0.0);
+        assert!(!dragged.release_clears(), "a drag already set the selection");
     }
 
     #[test]

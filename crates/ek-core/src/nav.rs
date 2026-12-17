@@ -107,6 +107,13 @@ impl Selection {
         self.paths = view.iter().map(|e| e.path.clone()).collect();
         self.anchor = view.first().map(|e| e.path.clone());
     }
+    /// Whether a click opens the item: only the second click of a double click,
+    /// and only when the first click of the pair landed on the same item.
+    /// A third quick click (common right after a folder opens) just selects.
+    pub fn is_open_click(click_count: usize, first_click_on: Option<&Path>, this: &Path, ctrl: bool, shift: bool) -> bool {
+        click_count == 2 && !ctrl && !shift && first_click_on == Some(this)
+    }
+
     /// Replace the selection (marquee drag). The anchor stays if it is still
     /// selected, otherwise it moves to the first path.
     pub fn set_paths(&mut self, paths: Vec<Arc<Path>>) {
@@ -433,5 +440,17 @@ sort_entries, SortSpec};
         sel.select_only(a);
         assert!(sel.all_selected(1));
         assert!(!sel.all_selected(2));
+    }
+
+    #[test]
+    fn only_a_real_double_click_on_one_item_opens_it() {
+        let (a, b) = (Path::new("/a"), Path::new("/b"));
+        assert!(Selection::is_open_click(2, Some(a), a, false, false));
+        assert!(!Selection::is_open_click(1, Some(a), a, false, false));
+        assert!(!Selection::is_open_click(3, Some(a), a, false, false), "third click of a burst does not open again");
+        assert!(!Selection::is_open_click(2, Some(a), b, false, false), "pair split across two items");
+        assert!(!Selection::is_open_click(2, None, a, false, false));
+        assert!(!Selection::is_open_click(2, Some(a), a, true, false));
+        assert!(!Selection::is_open_click(2, Some(a), a, false, true));
     }
 }

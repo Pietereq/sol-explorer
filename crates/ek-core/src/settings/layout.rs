@@ -121,6 +121,23 @@ pub const MIN_SIDEBAR_WIDTH: f32 = 120.0;
 pub const MAX_SIDEBAR_WIDTH: f32 = 640.0;
 pub const MIN_COLUMN_WIDTH: f32 = 40.0;
 
+/// Explorer's details / preview pane on the right of the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidePane {
+    #[default]
+    None,
+    Details,
+    Preview,
+}
+
+impl SidePane {
+    /// Menu behaviour: choosing the pane that is open closes it.
+    pub fn toggled(self, pick: SidePane) -> SidePane {
+        if self == pick { SidePane::None } else { pick }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolbarStyle {
@@ -151,6 +168,8 @@ pub struct Layout {
     pub animations: bool,
     /// Check boxes on items for selecting with the mouse alone.
     pub item_checkboxes: bool,
+    /// Pane on the right of the list (Explorer's details / preview pane).
+    pub side_pane: SidePane,
     pub sidebar_visible: bool,
     pub sidebar_side: Side,
     pub sidebar_width: f32,
@@ -176,6 +195,7 @@ impl Default for Layout {
             default_group: Default::default(),
             animations: true,
             item_checkboxes: false,
+            side_pane: SidePane::None,
             sidebar_visible: true,
             sidebar_side: Side::Left,
             sidebar_width: 240.0,
@@ -264,6 +284,16 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn side_pane_defaults_off_and_round_trips() {
+        assert_eq!(Layout::default().side_pane, SidePane::None);
+        let l: Layout = toml::from_str("side_pane = \"preview\"").unwrap();
+        assert_eq!(l.side_pane, SidePane::Preview);
+        assert_eq!(SidePane::Details.toggled(SidePane::Details), SidePane::None, "picking the open pane closes it");
+        assert_eq!(SidePane::Details.toggled(SidePane::Preview), SidePane::Preview);
+        assert_eq!(SidePane::None.toggled(SidePane::Details), SidePane::Details);
+    }
 
     #[test]
     fn item_checkboxes_default_off_and_round_trip() {

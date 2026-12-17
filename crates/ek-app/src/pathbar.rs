@@ -204,7 +204,20 @@ impl Workspace {
                 )
             })
             .child(div().w(t.sp_half()))
-            .children(rest);
+            .children(rest)
+            // Sort and view menus, as in Explorer's command bar.
+            .when(!command_bar, |d| {
+                let view_ic = crate::commandbar::view_icon(self.tabs.active_tab().view);
+                d.child(div().w(px(1.)).h(px(20.)).mx(t.sp_half()).bg(t.border))
+                    .child(
+                        self.cmd_button("tb-sort", "arrow-up-down", None, true, true, &t)
+                            .on_click(cx.listener(|ws, ev, _, cx| ws.open_dropdown(crate::commandbar::DropdownKind::Sort, ev, cx))),
+                    )
+                    .child(
+                        self.cmd_button("tb-view", view_ic, None, true, true, &t)
+                            .on_click(cx.listener(|ws, ev, _, cx| ws.open_dropdown(crate::commandbar::DropdownKind::View, ev, cx))),
+                    )
+            });
         if command_bar {
             div().flex().flex_col().flex_none().child(path_row.border_b_0()).child(self.render_command_bar(cx)).into_any_element()
         } else {

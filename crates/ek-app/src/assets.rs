@@ -10,6 +10,8 @@ macro_rules! icons {
 
 static ICONS: &[(&str, &[u8])] = icons!(
     "arrow-up-down",
+    "panel-right",
+    "info",
     "layout-list",
     "layout-grid",
     "ellipsis",
@@ -112,6 +114,7 @@ mod tests {
             include_str!("settings_view/look.rs"),
             include_str!("settings_view/appearance.rs"),
             include_str!("views.rs"),
+            include_str!("pane.rs"),
         ]
         .join("\n");
         // icon("name", ...) call sites

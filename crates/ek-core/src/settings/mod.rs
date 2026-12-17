@@ -23,7 +23,7 @@ pub use appearance::{
     Mode, ModeChoice, TitleBar, ACCENTS,
 };
 pub use keys::{Action, Keymap};
-pub use layout::{TabsPosition, ToolbarStyle, Column, ColumnKind, Density, Layout, Side, SidebarSection, ToolbarButton};
+pub use layout::{SidePane, TabsPosition, ToolbarStyle, Column, ColumnKind, Density, Layout, Side, SidebarSection, ToolbarButton};
 pub use theme::{bundled_themes, contrast, Colors, Rgba, Theme};
 
 pub const SETTINGS_FILE: &str = "settings.toml";

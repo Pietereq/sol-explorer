@@ -3,6 +3,7 @@
 use crate::assets::icon;
 use crate::theme::{Tokens, tokens};
 use crate::workspace::Workspace;
+use ek_core::settings::SidePane;
 use ek_core::{GroupBy, SortKey, SortSpec, ViewLevel};
 use gpui::{
     AnyElement, ClickEvent, Context, Pixels, Point, SharedString, Window, anchored, deferred, div,
@@ -26,6 +27,8 @@ pub enum DropAction {
     Group(GroupBy),
     View(ViewLevel),
     ToggleHidden,
+    ToggleCheckboxes,
+    Pane(SidePane),
     SelectAll,
     InvertSelection,
     Properties,
@@ -45,7 +48,26 @@ pub struct Dropdown {
 }
 
 /// What a dropdown shows for the current tab state (pure, tested).
-pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group: GroupBy, show_hidden: bool) -> Vec<DropItem> {
+/// What the "Pokaż" part of the view menu shows as checked.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shown {
+    pub hidden: bool,
+    pub checkboxes: bool,
+    pub pane: SidePane,
+}
+
+/// Menu icon for a view level.
+pub fn view_icon(l: ViewLevel) -> &'static str {
+    match l {
+        ViewLevel::Details => "layout-list",
+        ViewLevel::List => "list",
+        ViewLevel::Tiles | ViewLevel::Content => "rows-3",
+        ViewLevel::MediumIcons | ViewLevel::SmallIcons => "grid-2x2",
+        _ => "layout-grid",
+    }
+}
+
+pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group: GroupBy, shown: Shown) -> Vec<DropItem> {
     use DropItem::*;
     let item = |label, icon, checked, action| Item { label, icon, checked, action };
     match kind {
@@ -67,21 +89,15 @@ pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group
             v
         }
         DropdownKind::View => {
-            let mut v: Vec<DropItem> = ViewLevel::ALL
-                .into_iter()
-                .map(|l| {
-                    let ic = match l {
-                        ViewLevel::Details => "layout-list",
-                        ViewLevel::List => "list",
-                        ViewLevel::Tiles => "rows-3",
-                        ViewLevel::MediumIcons => "grid-2x2",
-                        _ => "layout-grid",
-                    };
-                    item(l.label(), Some(ic), l == view, DropAction::View(l))
-                })
-                .collect();
+            let mut v: Vec<DropItem> =
+                ViewLevel::MENU.into_iter().map(|l| item(l.label(), Some(view_icon(l)), l == view, DropAction::View(l))).collect();
             v.push(Separator);
-            v.push(item("Ukryte elementy", Some("eye"), show_hidden, DropAction::ToggleHidden));
+            v.push(item("Okienko szczegółów", Some("info"), shown.pane == SidePane::Details, DropAction::Pane(SidePane::Details)));
+            v.push(item("Okienko podglądu", Some("panel-right"), shown.pane == SidePane::Preview, DropAction::Pane(SidePane::Preview)));
+            v.push(Separator);
+            v.push(Header("Pokaż"));
+            v.push(item("Pola wyboru elementów", Some("square-check-big"), shown.checkboxes, DropAction::ToggleCheckboxes));
+            v.push(item("Ukryte elementy", Some("eye"), shown.hidden, DropAction::ToggleHidden));
             v
         }
         DropdownKind::More => vec![
@@ -95,7 +111,7 @@ pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group
 }
 
 impl Workspace {
-    fn open_dropdown(&mut self, kind: DropdownKind, ev: &ClickEvent, cx: &mut Context<Self>) {
+    pub(crate) fn open_dropdown(&mut self, kind: DropdownKind, ev: &ClickEvent, cx: &mut Context<Self>) {
         let was = self.dropdown.as_ref().map(|d| d.kind);
         self.dropdown = (was != Some(kind)).then(|| Dropdown { kind, anchor: ev.position() });
         self.menu = None;
@@ -119,6 +135,14 @@ impl Workspace {
             DropAction::Group(g) => self.set_group(g, cx),
             DropAction::View(v) => self.set_view(v, cx),
             DropAction::ToggleHidden => self.toggle_hidden(cx),
+            DropAction::ToggleCheckboxes => {
+                self.settings.layout.item_checkboxes = !self.settings.layout.item_checkboxes;
+                self.save_settings();
+            }
+            DropAction::Pane(p) => {
+                self.settings.layout.side_pane = self.settings.layout.side_pane.toggled(p);
+                self.save_settings();
+            }
             DropAction::SelectAll => {
                 let entries = self.active_view().map(|v| v.visible_entries()).unwrap_or_default();
                 self.tabs.active_tab_mut().selection.select_all(&entries);
@@ -144,7 +168,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn cmd_button(&self, id: &'static str, ic: &'static str, label: Option<&'static str>, enabled: bool, dropdown: bool, t: &Tokens) -> gpui::Stateful<gpui::Div> {
+    pub(crate) fn cmd_button(&self, id: &'static str, ic: &'static str, label: Option<&'static str>, enabled: bool, dropdown: bool, t: &Tokens) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
             .h(px(32.))
@@ -167,12 +191,7 @@ impl Workspace {
         let has_sel = !self.tabs.active_tab().selection.is_empty();
         let in_folder = !self.current_dir().as_os_str().is_empty();
         let tab = self.tabs.active_tab();
-        let view_icon = match tab.view {
-            ViewLevel::Details => "layout-list",
-            ViewLevel::List => "list",
-            ViewLevel::Tiles => "rows-3",
-            _ => "layout-grid",
-        };
+        let view_icon = view_icon(tab.view);
         let sep = || div().w(px(1.)).h(px(20.)).mx(t.sp_half()).bg(t.border);
         div()
             .flex()
@@ -219,7 +238,12 @@ impl Workspace {
         let d = self.dropdown.as_ref()?;
         let t = tokens(cx).clone();
         let tab = self.tabs.active_tab();
-        let items = dropdown_items(d.kind, tab.sort, tab.view, tab.group, self.settings.show_hidden);
+        let shown = Shown {
+            hidden: self.settings.show_hidden,
+            checkboxes: self.settings.layout.item_checkboxes,
+            pane: self.settings.layout.side_pane,
+        };
+        let items = dropdown_items(d.kind, tab.sort, tab.view, tab.group, shown);
         let mut col = div()
             .id("cb-dropdown")
             .min_w(px(220.))
@@ -283,7 +307,8 @@ mod tests {
 
     #[test]
     fn view_menu_lists_every_level_and_checks_the_current_one() {
-        let items = dropdown_items(DropdownKind::View, SortSpec::default(), ViewLevel::LargeIcons, GroupBy::None, true);
+        let shown = Shown { hidden: true, checkboxes: false, pane: SidePane::Preview };
+        let items = dropdown_items(DropdownKind::View, SortSpec::default(), ViewLevel::LargeIcons, GroupBy::None, shown);
         let views: Vec<_> = items
             .iter()
             .filter_map(|i| match i {
@@ -291,14 +316,21 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(views, ViewLevel::ALL.to_vec());
-        assert_eq!(checked(&items), vec![DropAction::View(ViewLevel::LargeIcons), DropAction::ToggleHidden]);
+        assert_eq!(views, ViewLevel::MENU.to_vec(), "Explorer's order, all eight");
+        assert_eq!(
+            checked(&items),
+            vec![DropAction::View(ViewLevel::LargeIcons), DropAction::Pane(SidePane::Preview), DropAction::ToggleHidden]
+        );
+        let all: Vec<_> = items.iter().filter_map(|i| if let DropItem::Item { action, .. } = i { Some(*action) } else { None }).collect();
+        for a in [DropAction::Pane(SidePane::Details), DropAction::Pane(SidePane::Preview), DropAction::ToggleCheckboxes, DropAction::ToggleHidden] {
+            assert!(all.contains(&a), "{a:?}");
+        }
     }
 
     #[test]
     fn sort_menu_checks_key_direction_and_group() {
         let sort = SortSpec { key: SortKey::Size, ascending: false, dirs_first: true };
-        let items = dropdown_items(DropdownKind::Sort, sort, ViewLevel::Details, GroupBy::Modified, false);
+        let items = dropdown_items(DropdownKind::Sort, sort, ViewLevel::Details, GroupBy::Modified, Shown::default());
         assert_eq!(
             checked(&items),
             vec![DropAction::SortBy(SortKey::Size), DropAction::Ascending(false), DropAction::Group(GroupBy::Modified)]
@@ -307,7 +339,7 @@ mod tests {
 
     #[test]
     fn new_menu_offers_folder_and_text_file() {
-        let items = dropdown_items(DropdownKind::New, SortSpec::default(), ViewLevel::Details, GroupBy::None, false);
+        let items = dropdown_items(DropdownKind::New, SortSpec::default(), ViewLevel::Details, GroupBy::None, Shown::default());
         let actions: Vec<_> = items
             .iter()
             .filter_map(|i| match i {

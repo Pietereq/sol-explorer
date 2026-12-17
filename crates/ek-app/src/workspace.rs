@@ -107,6 +107,8 @@ pub struct Workspace {
     pub vs: crate::views::ViewState,
     /// Rubber-band selection and recorded item bounds (see `marquee.rs`).
     pub mq: crate::marquee::MarqueeState,
+    /// Details / preview pane state (see `pane.rs`).
+    pub pane: crate::pane::PaneState,
     _subs: Vec<Subscription>,
     _bg: Vec<Task<()>>,
 }
@@ -173,6 +175,7 @@ impl Workspace {
             type_buffer: (String::new(), Instant::now()),
             vs: Default::default(),
             mq: Default::default(),
+            pane: Default::default(),
             _subs: subs,
             _bg: Vec::new(),
         };
@@ -1203,15 +1206,23 @@ impl Render for Workspace {
             None => {
                 // Folder or tab change: the list fades in (one opacity on the container, never per row).
                 let list_key = crate::anim::key((self.active_id(), self.current_dir()));
-                let list = div().flex().flex_col().flex_1().min_h_0().child(self.render_file_list(window, cx));
-                main.child(self.render_toolbar(window, cx))
-                    .child(crate::anim::enter(
-                        list,
-                        crate::anim::id("list-fade", list_key),
-                        &t,
-                        crate::anim::CONTENT,
-                        |d, v| d.opacity(crate::anim::fade(v, 0.35)),
-                    ))
+                let list = div().flex().flex_col().flex_1().min_w_0().h_full().child(self.render_file_list(window, cx));
+                let pane = self.render_side_pane(&t, window, cx);
+                main.child(self.render_toolbar(window, cx)).child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_1()
+                        .min_h_0()
+                        .child(crate::anim::enter(
+                            list,
+                            crate::anim::id("list-fade", list_key),
+                            &t,
+                            crate::anim::CONTENT,
+                            |d, v| d.opacity(crate::anim::fade(v, 0.35)),
+                        ))
+                        .children(pane),
+                )
                     .when(layout.status_bar, |d| d.child(self.render_status(cx)))
             }
         };

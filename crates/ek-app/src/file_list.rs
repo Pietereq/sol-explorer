@@ -13,7 +13,7 @@ use std::path::PathBuf;
 /// Width of the check-box column in the details view.
 const CHECK_W: f32 = 24.0;
 
-fn modified_text(e: &Entry) -> String {
+pub(crate) fn modified_text(e: &Entry) -> String {
     match e.modified {
         Some(t) => chrono::DateTime::<chrono::Local>::from(t).format("%d.%m.%Y %H:%M").to_string(),
         None => String::new(),
@@ -70,8 +70,11 @@ impl Workspace {
                     .items_center()
                     .h_full()
                     .px(t.sp_half())
+                    // Column dividers like Explorer's header.
+                    .border_r_1()
+                    .border_color(t.border)
                     .cursor_pointer()
-                    .hover(|s| s.text_color(t.text))
+                    .hover(|s| s.text_color(t.text).bg(t.hover))
                     .when(active, |d| d.text_color(t.text))
                     .when(k == ColumnKind::Size, |d| d.justify_end())
                     .child(format!("{}{arrow}", column_title(k)))
@@ -225,7 +228,12 @@ impl Workspace {
             }))
             .on_click(cx.listener(move |ws, ev: &ClickEvent, _, cx| {
                 let m = ev.modifiers();
-                if ev.click_count() >= 2 && !m.control && !m.shift {
+                let open = ek_core::Selection::is_open_click(ev.click_count(), ws.mq.first_click.as_deref(), &open_path, m.control, m.shift);
+                if ev.click_count() == 1 {
+                    ws.mq.first_click = Some(open_path.clone());
+                }
+                if open {
+                    ws.mq.first_click = None;
                     if let Some(e) = ws.active_view().and_then(|v| v.position_of(&open_path).and_then(|i| v.entry(i).cloned())) {
                         ws.open_entry(&e, cx);
                     }

@@ -9,7 +9,7 @@ use ek_core::{
     Entry, GroupBy, Row, SizeState, ViewLevel, format_size, group_rows, kind_label, size_state_text,
 };
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, Entity, FontWeight, ListOffset, ScrollDelta, ScrollEvent,
+    AnyElement, App, Context, DispatchPhase, Entity, ListOffset, ScrollDelta, ScrollEvent,
     ScrollStrategy, SharedString, Window, canvas, div, list, prelude::*, px,
 };
 use std::collections::{HashMap, HashSet};
@@ -45,8 +45,9 @@ pub struct ViewState {
 /// Gap between cells of a wrapped view.
 fn gap_for(level: ViewLevel) -> f32 {
     match level {
-        ViewLevel::List => 2.0,
+        ViewLevel::List | ViewLevel::SmallIcons => 2.0,
         ViewLevel::Tiles => 4.0,
+        ViewLevel::Content => 0.0,
         _ => 6.0,
     }
 }
@@ -150,7 +151,10 @@ impl Workspace {
             .memory
             .get(dir)
             .copied()
-            .unwrap_or((self.settings.layout.default_view, self.settings.layout.default_group));
+            .unwrap_or_else(|| {
+                let downloads = crate::platform::home_dir().join("Downloads");
+                (self.settings.layout.default_view, ek_core::default_group_for(dir, Some(&downloads), self.settings.layout.default_group))
+            });
         if let Some(t) = self.tabs.tabs.iter_mut().find(|t| t.id == tab_id) {
             t.view = level;
             t.group = group;
@@ -274,6 +278,7 @@ impl Workspace {
             .flex_row()
             .items_center()
             .w_full()
+            // Same height as rows: the details view is a uniform list.
             .h(t.row_height)
             .px(t.sp_half())
             .gap(t.sp_half())
@@ -281,7 +286,7 @@ impl Workspace {
             .cursor_pointer()
             .hover(|s| s.bg(t.hover))
             .child(assets::icon(chevron, t.font_size, t.text_muted))
-            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(t.accent).child(label.to_string()))
+            .child(div().flex_none().text_size(t.font_size * 1.12).text_color(t.text).child(label.to_string()))
             .child(div().flex_none().text_color(t.text_muted).child(format!("({count})")))
             .child(div().flex_1().h(px(1.)).ml(t.sp_half()).bg(t.border))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -296,6 +301,8 @@ impl Workspace {
         let gap = gap_for(level);
         let pad = f32::from(t.sp_half());
         let width = if self.vs.width > 0.0 { self.vs.width } else { f32::from(window.viewport_size().width) * 0.75 };
+        // Content view: one edge-to-edge column.
+        let cw = if level.full_width() { (width - 2.0 * pad - SCROLLBAR_PX).max(200.0) } else { cw };
         let cols = grid::columns(width - 2.0 * pad - SCROLLBAR_PX, cw, gap);
         let tab_id = self.active_id();
         let Some(view) = self.views.get_mut(&tab_id) else { return div().flex_1().into_any_element() };
@@ -418,7 +425,7 @@ impl Workspace {
         let checkbox = self.settings.layout.item_checkboxes.then(|| self.item_checkbox(e.path.clone(), selected, "item", t, cx));
         let probe = crate::marquee::probe(e.path.clone(), &self.mq.items);
         let cell = match level {
-            ViewLevel::List | ViewLevel::Details => base
+            ViewLevel::List | ViewLevel::SmallIcons | ViewLevel::Details => base
                 .flex()
                 .flex_row()
                 .items_center()
@@ -426,6 +433,42 @@ impl Workspace {
                 .px(t.sp_half())
                 .child(icons::icon(e, t.row_height * 0.62, t, cx))
                 .child(if renaming { self.rename_box(t) } else { div().min_w_0().truncate().child(name).into_any_element() }),
+            ViewLevel::Content => {
+                let size_text = match size_state {
+                    Some(s) => size_state_text(s),
+                    None if e.is_dir() => String::new(),
+                    None => format_size(e.size),
+                };
+                let date = crate::file_list::modified_text(e).to_string();
+                let small = |s: String| div().truncate().text_color(t.text_muted).text_size(t.font_size * 0.9).child(s);
+                base.flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(t.spacing)
+                    .px(t.spacing)
+                    .rounded(px(0.))
+                    .border_b_1()
+                    .border_color(t.border)
+                    .child(icons::icon(e, px(36.), t, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(if renaming { self.rename_box(t) } else { div().truncate().child(name).into_any_element() })
+                            .child(small(kind_label(e).to_string())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .w(px(220.))
+                            .when(!date.is_empty(), |d| d.child(small(format!("Data modyfikacji: {date}"))))
+                            .when(!size_text.is_empty(), |d| d.child(small(format!("Rozmiar: {size_text}")))),
+                    )
+            }
             ViewLevel::Tiles => {
                 let size_text = match size_state {
                     Some(s) => size_state_text(s),
@@ -491,7 +534,7 @@ impl Workspace {
             let is_open = open == Some(which);
             let sub = is_open.then(|| {
                 let items: Vec<AnyElement> = match which {
-                    MenuSub::View => ViewLevel::ALL
+                    MenuSub::View => ViewLevel::MENU
                         .iter()
                         .map(|&v| {
                             check_item(("mv", v as usize), v.label(), v == cur_view, t)
