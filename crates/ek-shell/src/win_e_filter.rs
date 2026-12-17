@@ -15,7 +15,8 @@ pub const VK_MASK: u32 = 0xE8;
 pub struct Key {
     pub vk: u32,
     pub down: bool,
-    /// Synthesised by some program (including our own mask key).
+    /// Synthesised by some program. Win+E counts either way (remappers send it
+    /// injected); our own mask key is a different key, so it never loops back.
     pub injected: bool,
     /// Shift, Ctrl or Alt held.
     pub other_mods: bool,
@@ -42,9 +43,6 @@ pub struct WinEFilter {
 
 impl WinEFilter {
     pub fn on_key(&mut self, k: Key) -> Verdict {
-        if k.injected {
-            return Verdict::Pass;
-        }
         match k.vk {
             VK_LWIN | VK_RWIN if k.down => {
                 self.win_down = true;
@@ -111,14 +109,25 @@ mod tests {
     }
 
     #[test]
-    fn modified_combos_and_injected_keys_pass() {
+    fn modified_combos_pass() {
         let mut f = WinEFilter::default();
         f.on_key(key(VK_LWIN, true));
         let shift_e = Key { other_mods: true, ..key(VK_E, true) };
         assert_eq!(f.on_key(shift_e), Verdict::Pass, "Win+Shift+E belongs to someone else");
-        let fake_e = Key { injected: true, ..key(VK_E, true) };
-        assert_eq!(f.on_key(fake_e), Verdict::Pass);
         assert_eq!(f.on_key(key(VK_LWIN, false)), Verdict::Pass, "nothing was taken, Start stays as Windows decides");
+    }
+
+    #[test]
+    fn injected_win_e_counts_too() {
+        // Remappers (AutoHotkey, accessibility tools) send Win+E as injected input.
+        let mut f = WinEFilter::default();
+        let inj = |vk, down| Key { injected: true, ..key(vk, down) };
+        assert_eq!(f.on_key(inj(VK_LWIN, true)), Verdict::Pass);
+        assert_eq!(f.on_key(inj(VK_E, true)), Verdict::Open);
+        assert_eq!(f.on_key(inj(VK_E, false)), Verdict::Swallow);
+        assert_eq!(f.on_key(inj(VK_LWIN, false)), Verdict::MaskThenPass);
+        // Our own mask key is a different key and always passes.
+        assert_eq!(f.on_key(inj(VK_MASK, true)), Verdict::Pass);
     }
 
     #[test]
