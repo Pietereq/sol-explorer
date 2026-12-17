@@ -1,0 +1,303 @@
+//! Window layout: sidebar, toolbar, columns, density.
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+use super::theme::clamp_or;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    #[default]
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarSection {
+    Tabs,
+    Favorites,
+    Drives,
+    Recent,
+}
+
+impl SidebarSection {
+    pub const ALL: [SidebarSection; 4] = [
+        SidebarSection::Tabs,
+        SidebarSection::Favorites,
+        SidebarSection::Drives,
+        SidebarSection::Recent,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolbarButton {
+    Back,
+    Forward,
+    Up,
+    Refresh,
+    NewFolder,
+    Cut,
+    Copy,
+    Paste,
+    Rename,
+    Delete,
+    ToggleHidden,
+    Settings,
+}
+
+impl ToolbarButton {
+    pub const ALL: [ToolbarButton; 12] = [
+        ToolbarButton::Back,
+        ToolbarButton::Forward,
+        ToolbarButton::Up,
+        ToolbarButton::Refresh,
+        ToolbarButton::NewFolder,
+        ToolbarButton::Cut,
+        ToolbarButton::Copy,
+        ToolbarButton::Paste,
+        ToolbarButton::Rename,
+        ToolbarButton::Delete,
+        ToolbarButton::ToggleHidden,
+        ToolbarButton::Settings,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColumnKind {
+    Name,
+    Size,
+    Modified,
+    Kind,
+}
+
+impl ColumnKind {
+    pub const ALL: [ColumnKind; 4] = [
+        ColumnKind::Name,
+        ColumnKind::Size,
+        ColumnKind::Modified,
+        ColumnKind::Kind,
+    ];
+
+    pub fn default_width(self) -> f32 {
+        match self {
+            ColumnKind::Name => 340.0,
+            ColumnKind::Size => 100.0,
+            ColumnKind::Modified => 150.0,
+            ColumnKind::Kind => 130.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Column {
+    pub kind: ColumnKind,
+    pub width: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    Compact,
+    #[default]
+    Normal,
+    Comfortable,
+}
+
+impl Density {
+    /// Row height for this density given the theme's base `row_height`.
+    pub fn row_height(self, base: f32) -> f32 {
+        match self {
+            Density::Compact => (base * 0.8).round(),
+            Density::Normal => base,
+            Density::Comfortable => (base * 1.25).round(),
+        }
+    }
+}
+
+pub const MIN_SIDEBAR_WIDTH: f32 = 120.0;
+pub const MAX_SIDEBAR_WIDTH: f32 = 640.0;
+pub const MIN_COLUMN_WIDTH: f32 = 40.0;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub sidebar_visible: bool,
+    pub sidebar_side: Side,
+    pub sidebar_width: f32,
+    /// Shown sections in display order; hidden ones are omitted.
+    #[serde(deserialize_with = "lenient_vec")]
+    pub sidebar_sections: Vec<SidebarSection>,
+    /// Shown toolbar buttons in display order.
+    #[serde(deserialize_with = "lenient_vec")]
+    pub toolbar: Vec<ToolbarButton>,
+    /// Shown details-view columns in display order.
+    #[serde(deserialize_with = "lenient_vec")]
+    pub columns: Vec<Column>,
+    pub density: Density,
+    pub status_bar: bool,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Layout {
+            sidebar_visible: true,
+            sidebar_side: Side::Left,
+            sidebar_width: 240.0,
+            sidebar_sections: SidebarSection::ALL.to_vec(),
+            toolbar: vec![
+                ToolbarButton::Back,
+                ToolbarButton::Forward,
+                ToolbarButton::Up,
+                ToolbarButton::Refresh,
+                ToolbarButton::NewFolder,
+                ToolbarButton::Cut,
+                ToolbarButton::Copy,
+                ToolbarButton::Paste,
+                ToolbarButton::Rename,
+                ToolbarButton::Delete,
+                ToolbarButton::Settings,
+            ],
+            columns: ColumnKind::ALL
+                .iter()
+                .map(|&kind| Column {
+                    kind,
+                    width: kind.default_width(),
+                })
+                .collect(),
+            density: Density::Normal,
+            status_bar: true,
+        }
+    }
+}
+
+impl Layout {
+    /// Removes duplicates, clamps widths, and guarantees the Name column exists and is first.
+    pub fn sanitize(&mut self) {
+        self.sidebar_width = clamp_or(
+            self.sidebar_width,
+            MIN_SIDEBAR_WIDTH,
+            MAX_SIDEBAR_WIDTH,
+            240.0,
+        );
+        dedup_by_key(&mut self.sidebar_sections, |s| *s);
+        dedup_by_key(&mut self.toolbar, |b| *b);
+        dedup_by_key(&mut self.columns, |c| c.kind);
+        for c in &mut self.columns {
+            c.width = clamp_or(c.width, MIN_COLUMN_WIDTH, 4000.0, c.kind.default_width());
+        }
+        match self.columns.iter().position(|c| c.kind == ColumnKind::Name) {
+            Some(0) => {}
+            Some(i) => {
+                let name = self.columns.remove(i);
+                self.columns.insert(0, name);
+            }
+            None => self.columns.insert(
+                0,
+                Column {
+                    kind: ColumnKind::Name,
+                    width: ColumnKind::Name.default_width(),
+                },
+            ),
+        }
+    }
+}
+
+fn dedup_by_key<T, K: PartialEq>(v: &mut Vec<T>, key: impl Fn(&T) -> K) {
+    let mut seen: Vec<K> = Vec::with_capacity(v.len());
+    v.retain(|item| {
+        let k = key(item);
+        if seen.contains(&k) {
+            false
+        } else {
+            seen.push(k);
+            true
+        }
+    });
+}
+
+/// Deserializes a list, skipping items that don't parse (e.g. a section name from a newer
+/// version), so one unknown value doesn't throw away the whole settings file.
+pub(crate) fn lenient_vec<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let raw = Vec::<toml::Value>::deserialize(d)?;
+    Ok(raw.into_iter().filter_map(|v| v.try_into().ok()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_defaults() {
+        let l = Layout::default();
+        assert!(l.sidebar_visible && l.status_bar);
+        assert_eq!(l.sidebar_side, Side::Left);
+        assert_eq!(
+            l.sidebar_sections,
+            [
+                SidebarSection::Tabs,
+                SidebarSection::Favorites,
+                SidebarSection::Drives,
+                SidebarSection::Recent
+            ]
+        );
+        assert_eq!(l.columns[0].kind, ColumnKind::Name);
+        assert_eq!(l.columns.len(), 4);
+    }
+
+    #[test]
+    fn unknown_enum_values_are_skipped() {
+        let l: Layout = toml::from_str(
+            "sidebar_sections = [\"drives\", \"weather\", \"favorites\"]\n\
+             toolbar = [\"back\", \"teleport\"]\n\
+             columns = [{ kind = \"size\", width = 90.0 }, { kind = \"owner\", width = 50.0 }]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            l.sidebar_sections,
+            [SidebarSection::Drives, SidebarSection::Favorites]
+        );
+        assert_eq!(l.toolbar, [ToolbarButton::Back]);
+        assert_eq!(
+            l.columns,
+            [Column {
+                kind: ColumnKind::Size,
+                width: 90.0
+            }]
+        );
+    }
+
+    #[test]
+    fn sanitize_dedups_and_clamps() {
+        let mut l = Layout {
+            sidebar_width: 5.0,
+            sidebar_sections: vec![SidebarSection::Drives, SidebarSection::Drives],
+            toolbar: vec![ToolbarButton::Up, ToolbarButton::Up],
+            columns: vec![
+                Column {
+                    kind: ColumnKind::Size,
+                    width: 1.0,
+                },
+                Column {
+                    kind: ColumnKind::Size,
+                    width: 80.0,
+                },
+            ],
+            ..Layout::default()
+        };
+        l.sanitize();
+        assert!(l.sidebar_width >= 120.0);
+        assert_eq!(l.sidebar_sections, [SidebarSection::Drives]);
+        assert_eq!(l.toolbar, [ToolbarButton::Up]);
+        // Name column is mandatory and goes first.
+        assert_eq!(l.columns[0].kind, ColumnKind::Name);
+        assert_eq!(l.columns.len(), 2);
+        assert!(l.columns[1].width >= 40.0);
+    }
+}

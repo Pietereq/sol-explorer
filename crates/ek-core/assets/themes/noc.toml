@@ -1,0 +1,24 @@
+# Noc — default dark theme: deep blue-gray, one cool accent.
+# Copy this file to %APPDATA%\Eksplorator\themes\ under a new name to make your own.
+# Colors: "#rrggbb" or "#rrggbbaa". Sizes in px.
+name = "Noc"
+radius = 6.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+# background_image = "C:\\Users\\me\\Pictures\\wall.jpg"
+# background_tint = "#13161ccc"
+
+[colors]
+bg = "#13161c"
+bg_elevated = "#1b1f27"
+sidebar = "#0f1217"
+text = "#e2e6ed"
+text_muted = "#8b94a3"
+accent = "#5aa2f7"
+accent_text = "#0b1018"
+border = "#262c37"
+selection = "#213552"
+hover = "#1c212a"
+danger = "#ef6f6c"

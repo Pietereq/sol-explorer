@@ -1,0 +1,20 @@
+# Dzień — light theme: soft paper gray, blue accent.
+name = "Dzień"
+radius = 6.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#f7f8fa"
+bg_elevated = "#ffffff"
+sidebar = "#eef0f3"
+text = "#1b1f26"
+text_muted = "#5d6573"
+accent = "#2b6bd6"
+accent_text = "#ffffff"
+border = "#dce0e6"
+selection = "#d5e3fa"
+hover = "#e9ecf1"
+danger = "#c53a3a"
