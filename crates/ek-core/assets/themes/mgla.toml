@@ -1,0 +1,20 @@
+# Mgła — chłodny, blady niebieskoszary z niebieskim akcentem.
+name = "Mgła"
+radius = 8.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#f5f7fa"
+bg_elevated = "#ffffff"
+sidebar = "#e7ecf2"
+text = "#1c2430"
+text_muted = "#5a6676"
+accent = "#2f6fd6"
+accent_text = "#ffffff"
+border = "#d6dde6"
+selection = "#d3e1f7"
+hover = "#e9eef4"
+danger = "#c23b3b"

@@ -216,13 +216,23 @@ pub(crate) fn clamp_or(v: f32, min: f32, max: f32, default: f32) -> f32 {
 pub const DEFAULT_THEME: &str = "Noc";
 
 /// Bundled themes as `(file name, TOML source)`, in display order. Noc is the default.
-pub const BUNDLED: [(&str, &str); 3] = [
+/// Order: Noc, Dzień, Grafit, then the other dark themes, then the other light ones.
+pub const BUNDLED: [(&str, &str); 15] = [
     ("noc.toml", include_str!("../../assets/themes/noc.toml")),
     ("dzien.toml", include_str!("../../assets/themes/dzien.toml")),
-    (
-        "grafit.toml",
-        include_str!("../../assets/themes/grafit.toml"),
-    ),
+    ("grafit.toml", include_str!("../../assets/themes/grafit.toml")),
+    ("atrament.toml", include_str!("../../assets/themes/atrament.toml")),
+    ("fiord.toml", include_str!("../../assets/themes/fiord.toml")),
+    ("las.toml", include_str!("../../assets/themes/las.toml")),
+    ("sliwka.toml", include_str!("../../assets/themes/sliwka.toml")),
+    ("kawa.toml", include_str!("../../assets/themes/kawa.toml")),
+    ("glebia.toml", include_str!("../../assets/themes/glebia.toml")),
+    ("kontrast.toml", include_str!("../../assets/themes/kontrast.toml")),
+    ("brzoskwinia.toml", include_str!("../../assets/themes/brzoskwinia.toml")),
+    ("papier.toml", include_str!("../../assets/themes/papier.toml")),
+    ("mgla.toml", include_str!("../../assets/themes/mgla.toml")),
+    ("szalwia.toml", include_str!("../../assets/themes/szalwia.toml")),
+    ("lawenda.toml", include_str!("../../assets/themes/lawenda.toml")),
 ];
 
 /// Parses a theme file; `fallback_name` (usually the file stem) is used when `name` is absent.
@@ -276,7 +286,26 @@ mod tests {
     fn bundled_themes_parse() {
         let themes = bundled_themes();
         let names: Vec<&str> = themes.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names, ["Noc", "Dzień", "Grafit"]);
+        assert_eq!(
+            names,
+            [
+                "Noc",
+                "Dzień",
+                "Grafit",
+                "Atrament",
+                "Fiord",
+                "Las",
+                "Śliwka",
+                "Kawa",
+                "Głębia",
+                "Kontrast",
+                "Brzoskwinia",
+                "Papier",
+                "Mgła",
+                "Szałwia",
+                "Lawenda",
+            ]
+        );
         // Each bundled file parses on its own, strictly (no field silently defaulted).
         for (file, src) in BUNDLED {
             let t: Theme = toml::from_str(src).unwrap_or_else(|e| panic!("{file}: {e}"));
@@ -337,6 +366,34 @@ mod tests {
             );
             let r = contrast(c.danger, c.bg);
             assert!(r >= 3.0, "{}: danger/bg contrast {r:.2} < 3", t.name);
+        }
+    }
+
+    #[test]
+    fn bundled_theme_names_unique_and_kinds() {
+        let themes = bundled_themes();
+        assert_eq!(themes.len(), 15);
+        let names: std::collections::HashSet<&str> =
+            themes.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names.len(), 15, "duplicate theme names");
+        let dark = [
+            "Noc", "Grafit", "Atrament", "Fiord", "Las", "Śliwka", "Kawa", "Głębia", "Kontrast",
+        ];
+        let light = ["Dzień", "Brzoskwinia", "Papier", "Mgła", "Szałwia", "Lawenda"];
+        for n in dark {
+            let t = themes.iter().find(|t| t.name == n).unwrap_or_else(|| panic!("{n} missing"));
+            assert!(t.is_dark(), "{n} should be dark");
+        }
+        for n in light {
+            let t = themes.iter().find(|t| t.name == n).unwrap_or_else(|| panic!("{n} missing"));
+            assert!(!t.is_dark(), "{n} should be light");
+        }
+        // File names are ASCII lowercase.
+        for (file, _) in BUNDLED {
+            assert!(
+                file.bytes().all(|b| b.is_ascii_lowercase() || b == b'.'),
+                "{file}"
+            );
         }
     }
 

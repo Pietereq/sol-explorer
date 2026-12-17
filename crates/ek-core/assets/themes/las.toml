@@ -1,0 +1,20 @@
+# Las — głęboka leśna zieleń z akcentem mchu i liści.
+name = "Las"
+radius = 6.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#141c17"
+bg_elevated = "#1c2620"
+sidebar = "#101713"
+text = "#e1ebe3"
+text_muted = "#8ea597"
+accent = "#8fc977"
+accent_text = "#0e160f"
+border = "#28352d"
+selection = "#2a3d2a"
+hover = "#1d2821"
+danger = "#ef7a6d"

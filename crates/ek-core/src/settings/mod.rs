@@ -307,7 +307,7 @@ mod tests {
         std::fs::write(d.path().join(SETTINGS_FILE), "show_hidden = true").unwrap();
         let (s, themes, _) = reload(d.path()).unwrap();
         assert!(s.show_hidden);
-        assert_eq!(themes.len(), 3);
+        assert_eq!(themes.len(), theme::BUNDLED.len());
     }
     use super::*;
     use std::fs;
@@ -318,7 +318,7 @@ mod tests {
         let (s, themes, warnings) = load(dir.path());
         assert_eq!(s, Settings::default());
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(themes.len(), 3);
+        assert_eq!(themes.len(), theme::BUNDLED.len());
         let file = dir.path().join(SETTINGS_FILE);
         assert!(file.exists(), "defaults written out");
         let written: Settings = toml::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
@@ -427,10 +427,13 @@ mod tests {
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("bad.toml"), "{warnings:?}");
         let names: Vec<&str> = themes.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names, ["Noc", "Dzień", "Grafit", "mine"]);
+        let n = theme::BUNDLED.len();
+        assert_eq!(names.len(), n + 1);
+        assert_eq!(names[..3], ["Noc", "Dzień", "Grafit"]);
+        assert_eq!(names[n], "mine");
         assert_eq!(themes[0].radius, 0.0);
         assert_eq!(themes[0].colors.accent, theme::Rgba(0xff0000ff));
-        assert_eq!(themes[3].colors.bg, theme::Rgba(0x000000ff));
+        assert_eq!(themes[n].colors.bg, theme::Rgba(0x000000ff));
     }
 
     #[test]

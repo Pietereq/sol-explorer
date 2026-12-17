@@ -1,0 +1,20 @@
+# Fiord — chłodny, arktyczny niebieskoszary z mroźnym akcentem.
+name = "Fiord"
+radius = 6.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#1c222b"
+bg_elevated = "#242c37"
+sidebar = "#171c24"
+text = "#e3e9f0"
+text_muted = "#94a1b2"
+accent = "#88c0d0"
+accent_text = "#0f1820"
+border = "#313b48"
+selection = "#2a3f4d"
+hover = "#252d38"
+danger = "#e57f86"

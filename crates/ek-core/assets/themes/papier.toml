@@ -1,0 +1,20 @@
+# Papier — ciepły papier w sepii z atramentowo-brązowym tekstem.
+name = "Papier"
+radius = 6.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#f7f1e3"
+bg_elevated = "#fcf8ee"
+sidebar = "#ede4d0"
+text = "#3b2f22"
+text_muted = "#74644f"
+accent = "#9a5b2e"
+accent_text = "#ffffff"
+border = "#dccfb5"
+selection = "#e8d6b6"
+hover = "#efe6d3"
+danger = "#b23a2c"

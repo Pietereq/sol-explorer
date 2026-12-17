@@ -1,0 +1,20 @@
+# Atrament — czerń OLED: czyste szarości, ostre krawędzie, chłodna biel akcentu.
+name = "Atrament"
+radius = 4.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#000000"
+bg_elevated = "#141414"
+sidebar = "#0a0a0a"
+text = "#ededed"
+text_muted = "#8f8f8f"
+accent = "#e6e6e6"
+accent_text = "#0a0a0a"
+border = "#262626"
+selection = "#2a2a2a"
+hover = "#171717"
+danger = "#ff6b6b"

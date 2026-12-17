@@ -1,0 +1,20 @@
+# Brzoskwinia — ciepła biel listy na brzoskwiniowo-kremowym panelu, pomarańczowy akcent.
+name = "Brzoskwinia"
+radius = 10.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 30.0
+
+[colors]
+bg = "#fffdfb"
+bg_elevated = "#ffffff"
+sidebar = "#f8ebe1"
+text = "#2a211c"
+text_muted = "#6e625a"
+accent = "#e8743b"
+accent_text = "#1f140d"
+border = "#eadfd6"
+selection = "#fbdcca"
+hover = "#f6eee8"
+danger = "#c4372f"

@@ -1,0 +1,20 @@
+# Kawa — ciepłe espresso z karmelowym akcentem.
+name = "Kawa"
+radius = 7.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#1d1714"
+bg_elevated = "#28201b"
+sidebar = "#17120f"
+text = "#ede3da"
+text_muted = "#a6978a"
+accent = "#d9a066"
+accent_text = "#1c130b"
+border = "#3a2f28"
+selection = "#463324"
+hover = "#2a221d"
+danger = "#ee7468"

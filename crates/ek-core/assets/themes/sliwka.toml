@@ -1,0 +1,20 @@
+# Śliwka — głęboka śliwkowa purpura z różowo-fioletowym akcentem.
+name = "Śliwka"
+radius = 8.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#1b1420"
+bg_elevated = "#251c2b"
+sidebar = "#16101a"
+text = "#ece2f0"
+text_muted = "#a593ad"
+accent = "#e08ad6"
+accent_text = "#1a0f1a"
+border = "#362a3d"
+selection = "#43294a"
+hover = "#271e2d"
+danger = "#f2777a"

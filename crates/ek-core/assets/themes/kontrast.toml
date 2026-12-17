@@ -1,0 +1,20 @@
+# Kontrast — wysoki kontrast dla dostępności: czerń, biel, żółty akcent, jasne obramowania.
+name = "Kontrast"
+radius = 4.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 30.0
+
+[colors]
+bg = "#000000"
+bg_elevated = "#0d0d0d"
+sidebar = "#0b0b0b"
+text = "#ffffff"
+text_muted = "#d0d0d0"
+accent = "#ffd600"
+accent_text = "#000000"
+border = "#bfbfbf"
+selection = "#3a3300"
+hover = "#262626"
+danger = "#ff5c5c"

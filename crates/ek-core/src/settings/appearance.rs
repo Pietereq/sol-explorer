@@ -190,6 +190,21 @@ mod tests {
     }
 
     #[test]
+    fn selection_with_any_preset_accent_keeps_text_readable() {
+        let themes = bundled_themes();
+        assert_eq!(themes.len(), 15);
+        for t in &themes {
+            for (accent_name, c) in ACCENTS {
+                let a = Appearance { accent: Some(Rgba(c)), ..Appearance::default() };
+                let e = effective_theme(&themes, &t.name, &a, t.is_dark());
+                assert_eq!(e.name, t.name);
+                let r = contrast(e.colors.text, e.colors.selection);
+                assert!(r >= 4.5, "{} + {accent_name}: text/selection contrast {r:.2} < 4.5", t.name);
+            }
+        }
+    }
+
+    #[test]
     fn backdrop_makes_surfaces_translucent() {
         let themes = bundled_themes();
         let solid = effective_theme(&themes, "Noc", &Appearance::default(), true);

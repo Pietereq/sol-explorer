@@ -1,0 +1,20 @@
+# Lawenda — miękka lawenda z fioletowym akcentem.
+name = "Lawenda"
+radius = 10.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 30.0
+
+[colors]
+bg = "#f8f6fc"
+bg_elevated = "#ffffff"
+sidebar = "#ece7f6"
+text = "#241f33"
+text_muted = "#625a76"
+accent = "#7b52d6"
+accent_text = "#ffffff"
+border = "#ddd6ea"
+selection = "#e3d8f7"
+hover = "#efebf7"
+danger = "#bf3a4c"

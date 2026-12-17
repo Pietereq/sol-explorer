@@ -1,0 +1,20 @@
+# Szałwia — jasna szałwiowa zieleń, spokojna i miękka.
+name = "Szałwia"
+radius = 8.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#f6f8f4"
+bg_elevated = "#ffffff"
+sidebar = "#e5ebe1"
+text = "#1f2a22"
+text_muted = "#5a6b5e"
+accent = "#4f7d5c"
+accent_text = "#ffffff"
+border = "#d5ddd1"
+selection = "#d6e5d7"
+hover = "#eaefe7"
+danger = "#b83c34"

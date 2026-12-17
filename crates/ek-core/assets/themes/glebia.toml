@@ -1,0 +1,20 @@
+# Głębia — głęboki oceaniczny granat z turkusowym akcentem.
+name = "Głębia"
+radius = 6.0
+spacing = 8.0
+font_family = "Segoe UI"
+font_size = 13.0
+row_height = 28.0
+
+[colors]
+bg = "#0f1824"
+bg_elevated = "#162232"
+sidebar = "#0b131d"
+text = "#dfe9f2"
+text_muted = "#8a9db1"
+accent = "#2fc4b2"
+accent_text = "#04201c"
+border = "#22324a"
+selection = "#173d48"
+hover = "#172435"
+danger = "#f0736e"
