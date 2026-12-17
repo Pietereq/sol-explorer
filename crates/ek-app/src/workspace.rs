@@ -89,6 +89,7 @@ pub struct Workspace {
     pending_rename: Option<PathBuf>,
     pub confirm: Option<Confirm>,
     pub menu: Option<ContextMenu>,
+    pub drag_origin: Option<(Point<Pixels>, Arc<Path>)>,
     /// The settings page, shown instead of the toolbar and file list while open.
     pub settings_page: Option<Entity<crate::settings_view::SettingsPage>>,
     /// Edits made on the settings page that the debounced save hasn't written yet.
@@ -152,6 +153,7 @@ impl Workspace {
             pending_rename: None,
             confirm: None,
             menu: None,
+            drag_origin: None,
             settings_page: None,
             settings_dirty: false,
             dirty_themes: Vec::new(),
@@ -541,6 +543,22 @@ impl Workspace {
                 cx.notify();
             });
         }));
+    }
+
+    /// Files dropped from anywhere (other apps or this window) onto `target`.
+    pub fn handle_drop(&mut self, paths: Vec<PathBuf>, target: PathBuf, window: &Window, cx: &mut Context<Self>) {
+        if target.as_os_str().is_empty() || paths.is_empty() {
+            return;
+        }
+        let m = window.modifiers();
+        let keys = ek_shell::DragKeys { ctrl: m.control, shift: m.shift, alt: m.alt };
+        let effect = ek_shell::default_drop_effect(&paths, &target, keys);
+        if let Some(op) = crate::dnd::drop_op(&paths, &target, effect) {
+            let n = op.sources.len();
+            let verb = if op.kind == OpKind::Move { "Przenoszenie" } else { "Kopiowanie" };
+            self.submit(op, format!("{verb} {n} {}", elements(n)));
+        }
+        cx.notify();
     }
 
     pub fn copy(&mut self, cut: bool) {

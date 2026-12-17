@@ -5,7 +5,7 @@ use crate::workspace::{ContextMenu, Workspace};
 use ek_core::settings::ColumnKind;
 use ek_core::{Entry, SortKey, SizeState, format_size, size_state_text};
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, Window,
+    AnyElement, ClickEvent, ExternalPaths, MouseMoveEvent, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, Window,
     div, prelude::*, px, uniform_list,
 };
 use std::path::PathBuf;
@@ -149,6 +149,8 @@ impl Workspace {
             if k == ColumnKind::Name { cell.flex_1().min_w(px(c.width * 0.5)) } else { cell.w(px(c.width)).flex_none() }
         });
         let open_path = path.clone();
+        let drag_path = path.clone();
+        let drop_target = entry.is_dir().then(|| entry.path.to_path_buf());
         let skipped = matches!(size_state, Some(SizeState::Skipped));
         div()
             .id(ix)
@@ -162,6 +164,35 @@ impl Workspace {
             .when(selected, |d| d.bg(t.selection))
             .when(!selected, |d| d.hover(|s| s.bg(t.hover)))
             .children(cells)
+            .when_some(drop_target, |d, target| {
+                d.drag_over::<ExternalPaths>({
+                    let accent = t.accent;
+                    move |s, _, _, _| s.border_1().border_color(accent)
+                })
+                .on_drop(cx.listener(move |ws, ev: &ExternalPaths, w, cx| {
+                    cx.stop_propagation();
+                    ws.handle_drop(ev.paths().to_vec(), target.clone(), w, cx)
+                }))
+            })
+            .on_mouse_down(MouseButton::Left, cx.listener(move |ws, ev: &MouseDownEvent, _, _| {
+                ws.drag_origin = Some((ev.position, drag_path.clone()));
+            }))
+            .on_mouse_move(cx.listener(|ws, ev: &MouseMoveEvent, w, cx| {
+                let Some((start, path)) = ws.drag_origin.clone() else { return };
+                if ev.pressed_button != Some(MouseButton::Left) {
+                    ws.drag_origin = None;
+                    return;
+                }
+                let d = ev.position - start;
+                if f32::from(d.x).abs() + f32::from(d.y).abs() < 4.0 {
+                    return;
+                }
+                ws.drag_origin = None;
+                if !ws.tabs.active_tab().selection.contains(&path) {
+                    ws.click_entry(path, false, false, cx);
+                }
+                crate::dnd::begin_drag_out(ws.selected_paths(), w, cx);
+            }))
             .on_click(cx.listener(move |ws, ev: &ClickEvent, _, cx| {
                 let m = ev.modifiers();
                 if ev.click_count() >= 2 && !m.control && !m.shift {
@@ -255,6 +286,14 @@ impl Workspace {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .drag_over::<ExternalPaths>({
+                let hover = t.hover;
+                move |s, _, _, _| s.bg(hover)
+            })
+            .on_drop(cx.listener(|ws, ev: &ExternalPaths, w, cx| {
+                let target = ws.current_dir();
+                ws.handle_drop(ev.paths().to_vec(), target, w, cx)
+            }))
             .on_key_down(cx.listener(|ws, ev, _, cx| {
                 if ws.renaming.is_none() && ws.type_to_jump(ev, cx) {
                     cx.stop_propagation();
