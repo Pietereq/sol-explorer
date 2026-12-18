@@ -1,13 +1,15 @@
 name: Wydanie
 
-# Nowe wydanie: podbij wersję w Cargo.toml, potem
-#   git tag v0.2.0 && git push origin v0.2.0
-# Workflow zbuduje program i instalator i opublikuje je jako wydanie na GitHubie.
-# Zainstalowane kopie Sol Explorer znajdą je same (Ustawienia → Integracja → Aktualizacje).
+# Nowe wydanie: podbij `version` w Cargo.toml i wyślij na main.
+# Jeśli wydania v<wersja> jeszcze nie ma, workflow zbuduje program i instalator,
+# utworzy tag i opublikuje wydanie. Zainstalowane kopie Sol Explorer znajdą je same.
+# Można też uruchomić ręcznie: Actions → Wydanie → Run workflow.
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: ["Cargo.toml"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -21,30 +23,44 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Wersja z tagu zgadza się z Cargo.toml
+      - name: Wersja i czy już wydana
         id: ver
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "${{ github.ref_name }}".TrimStart("v")
-          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          if ($tag -ne $cargo) { throw "Tag v$tag nie pasuje do wersji $cargo w Cargo.toml" }
-          "version=$tag" >> $env:GITHUB_OUTPUT
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          gh release view "v$v" --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Wydanie v$v już istnieje, pomijam."
+            "skip=true" >> $env:GITHUB_OUTPUT
+          } else {
+            "skip=false" >> $env:GITHUB_OUTPUT
+          }
+          exit 0
 
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.ver.outputs.skip == 'false'
       - uses: Swatinem/rust-cache@v2
+        if: steps.ver.outputs.skip == 'false'
 
       - name: Testy
+        if: steps.ver.outputs.skip == 'false'
         run: cargo test --workspace
 
       - name: Budowanie (z adresem aktualizacji)
+        if: steps.ver.outputs.skip == 'false'
         env:
           EK_REPO: ${{ github.repository }}
         run: cargo build --release -p ek-app
 
       - name: Inno Setup
+        if: steps.ver.outputs.skip == 'false'
         run: choco install innosetup -y --no-progress
 
       - name: Instalator
+        if: steps.ver.outputs.skip == 'false'
         shell: pwsh
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.ver.outputs.version }}" "/DRepo=${{ github.repository }}" installer\sol-explorer.iss
@@ -52,9 +68,13 @@ jobs:
           Copy-Item target\release\eksplorator.exe "installer\Output\SolExplorer-${{ steps.ver.outputs.version }}-portable.exe"
 
       - name: Wydanie na GitHubie
+        if: steps.ver.outputs.skip == 'false'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
           name: Sol Explorer ${{ steps.ver.outputs.version }}
+          make_latest: true
           generate_release_notes: true
           files: |
             installer/Output/SolExplorer-${{ steps.ver.outputs.version }}-setup.exe
