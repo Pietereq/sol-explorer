@@ -194,7 +194,9 @@ mod tests {
     #[test]
     #[cfg(not(windows))]
     fn stubs_compile_and_return_unsupported() {
-        assert!(drives().is_empty());
+        let d = drives();
+        assert_eq!(d.len(), 1, "one root drive so the sidebar tree works in dev builds");
+        assert_eq!(d[0].root, PathBuf::from("/"));
         assert_eq!(drive_kind(Path::new("/home")), DriveKind::Fixed);
         assert_eq!(system_drive(), PathBuf::from("/"));
     }
