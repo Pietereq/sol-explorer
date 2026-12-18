@@ -57,6 +57,7 @@ pub fn run_installer(installer: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn file_url(p: &Path) -> String {
         format!("file://{}", p.to_string_lossy().replace('\\', "/"))
     }

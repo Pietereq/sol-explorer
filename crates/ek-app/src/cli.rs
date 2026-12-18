@@ -127,17 +127,30 @@ mod tests {
         v.iter().map(|x| x.to_string()).collect()
     }
 
-    /// Fake disk: /data and /data/sub are folders, /data/a.txt is a file.
+    /// Fake disk: <root>, <root>/sub are folders, <root>/a.txt is a file, where <root>
+    /// is `/data`, or `C:\\data` on Windows (there a leading `/` is a switch).
+    fn root() -> &'static str {
+        if cfg!(windows) { "C:\\data" } else { "/data" }
+    }
+
+    fn at(rel: &str) -> String {
+        let sep = if cfg!(windows) { '\\' } else { '/' };
+        if rel.is_empty() { root().to_string() } else { format!("{}{sep}{}", root(), rel.replace('/', &sep.to_string())) }
+    }
+
     fn kind(p: &Path) -> Option<bool> {
-        match p.to_str()? {
-            "/data" | "/data/sub" | "C:\\" => Some(true),
-            "/data/a.txt" => Some(false),
-            _ => None,
+        let s = p.to_str()?;
+        if s == at("") || s == at("sub") || s == "C:\\" {
+            Some(true)
+        } else if s == at("a.txt") {
+            Some(false)
+        } else {
+            None
         }
     }
 
     fn cwd() -> PathBuf {
-        PathBuf::from("/data")
+        PathBuf::from(root())
     }
 
     #[test]
@@ -148,15 +161,15 @@ mod tests {
 
     #[test]
     fn folder_and_file() {
-        assert_eq!(parse(&s(&["/data"]), &cwd(), kind), StartTarget::Folder("/data".into()));
-        assert_eq!(parse(&s(&["\"/data/sub\""]), &cwd(), kind), StartTarget::Folder("/data/sub".into()));
-        assert_eq!(parse(&s(&["/data/a.txt"]), &cwd(), kind), StartTarget::SelectFile("/data/a.txt".into()));
+        assert_eq!(parse(&[at("")], &cwd(), kind), StartTarget::Folder(at("").into()));
+        assert_eq!(parse(&[format!("\"{}\"", at("sub"))], &cwd(), kind), StartTarget::Folder(at("sub").into()));
+        assert_eq!(parse(&[at("a.txt")], &cwd(), kind), StartTarget::SelectFile(at("a.txt").into()));
     }
 
     #[test]
     fn relative_paths_use_cwd() {
-        assert_eq!(parse(&s(&["sub"]), &cwd(), kind), StartTarget::Folder("/data/sub".into()));
-        assert_eq!(parse(&s(&["a.txt"]), &cwd(), kind), StartTarget::SelectFile("/data/a.txt".into()));
+        assert_eq!(parse(&s(&["sub"]), &cwd(), kind), StartTarget::Folder(at("sub").into()));
+        assert_eq!(parse(&s(&["a.txt"]), &cwd(), kind), StartTarget::SelectFile(at("a.txt").into()));
     }
 
     #[test]
@@ -175,16 +188,16 @@ mod tests {
 
     #[test]
     fn explorer_select_switch() {
-        assert_eq!(parse(&s(&["/select,/data/a.txt"]), &cwd(), kind), StartTarget::SelectFile("/data/a.txt".into()));
-        assert_eq!(parse(&s(&["/select,\"/data/sub\""]), &cwd(), kind), StartTarget::SelectFile("/data/sub".into()));
-        assert_eq!(parse(&s(&["/select", "/data/a.txt"]), &cwd(), kind), StartTarget::SelectFile("/data/a.txt".into()));
-        assert_eq!(parse(&s(&["-select", "/data/sub"]), &cwd(), kind), StartTarget::SelectFile("/data/sub".into()));
-        assert_eq!(parse(&s(&["/e,/data"]), &cwd(), kind), StartTarget::Folder("/data".into()));
+        assert_eq!(parse(&[format!("/select,{}", at("a.txt"))], &cwd(), kind), StartTarget::SelectFile(at("a.txt").into()));
+        assert_eq!(parse(&[format!("/select,\"{}\"", at("sub"))], &cwd(), kind), StartTarget::SelectFile(at("sub").into()));
+        assert_eq!(parse(&["/select".to_string(), at("a.txt")], &cwd(), kind), StartTarget::SelectFile(at("a.txt").into()));
+        assert_eq!(parse(&["-select".to_string(), at("sub")], &cwd(), kind), StartTarget::SelectFile(at("sub").into()));
+        assert_eq!(parse(&[format!("/e,{}", at(""))], &cwd(), kind), StartTarget::Folder(at("").into()));
     }
 
     #[test]
     fn unknown_switches_are_skipped() {
-        assert_eq!(parse(&s(&["--verbose", "/data"]), &cwd(), kind), StartTarget::Folder("/data".into()));
+        assert_eq!(parse(&["--verbose".to_string(), at("")], &cwd(), kind), StartTarget::Folder(at("").into()));
     }
 
     #[test]
