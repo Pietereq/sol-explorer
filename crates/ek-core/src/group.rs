@@ -40,7 +40,7 @@ pub fn kind_label(e: &Entry) -> String {
 }
 
 /// (year, month 1..=12, day) of a day number counted from 1970-01-01 (H. Hinnant's algorithm).
-fn civil(days: i64) -> (i64, u32, u32) {
+pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -54,7 +54,7 @@ fn civil(days: i64) -> (i64, u32, u32) {
 }
 
 /// Local day number of `t` with the given UTC offset in seconds.
-fn local_day(t: SystemTime, utc_offset_secs: i32) -> i64 {
+pub(crate) fn local_day(t: SystemTime, utc_offset_secs: i32) -> i64 {
     let secs = match t.duration_since(SystemTime::UNIX_EPOCH) {
         Ok(d) => d.as_secs() as i64,
         Err(e) => -(e.duration().as_secs() as i64) - 1,

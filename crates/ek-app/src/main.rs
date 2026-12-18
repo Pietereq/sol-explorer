@@ -4,6 +4,7 @@
 mod actions;
 mod anim;
 mod assets;
+mod batch_rename;
 mod cli;
 mod commandbar;
 mod titlebar;

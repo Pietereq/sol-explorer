@@ -12,6 +12,7 @@ pub mod listing;
 pub mod lru;
 pub mod marquee;
 pub mod preview;
+pub mod rename;
 pub mod names;
 pub mod nav;
 pub mod settings;

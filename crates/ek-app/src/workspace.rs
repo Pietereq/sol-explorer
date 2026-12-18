@@ -116,6 +116,7 @@ pub struct Workspace {
     pending_select: Option<(u64, PathBuf)>,
     pub confirm: Option<Confirm>,
     pub conflict: Option<ConflictAsk>,
+    pub batch: Option<crate::batch_rename::BatchRename>,
     pub menu: Option<ContextMenu>,
     pub dropdown: Option<crate::commandbar::Dropdown>,
     pub system_dark: bool,
@@ -191,6 +192,7 @@ impl Workspace {
             pending_select: None,
             confirm: None,
             conflict: None,
+            batch: None,
             menu: None,
             dropdown: None,
             system_dark: crate::theme::is_dark(window.appearance()),
@@ -945,6 +947,10 @@ impl Workspace {
         if is_this_pc(self) {
             return;
         }
+        if self.selected_paths().len() > 1 {
+            self.open_batch_rename(window, cx);
+            return;
+        }
         let Some(p) = self.selected_paths().pop() else { return };
         self.begin_rename_path(&p, cx);
         self.rename_input.read(cx).focus_handle(cx).focus(window, cx);
@@ -1463,6 +1469,7 @@ impl Render for Workspace {
             .children(self.render_warnings(cx))
             .children(self.render_confirm(cx))
             .children(self.render_conflict(cx))
+            .children(self.render_batch_rename(cx))
             .children(self.render_quick_look(window, cx))
             .children(self.render_menu(window, cx))
             .children(self.render_dropdown(cx));
