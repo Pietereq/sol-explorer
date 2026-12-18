@@ -157,7 +157,14 @@ impl Workspace {
                         )
                     })
                     .on_click(cx.listener(move |ws, _, _, cx| ws.activate_tab(id, cx)))
-                    .on_mouse_down(MouseButton::Middle, cx.listener(move |ws, _, _, cx| ws.close_tab(id, cx)));
+                    .on_mouse_down(MouseButton::Middle, cx.listener(move |ws, _, _, cx| ws.close_tab(id, cx)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |ws, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            ws.open_dropdown_at(crate::commandbar::DropdownKind::Tab(id), ev.position, cx);
+                        }),
+                    );
                 // Drop files on a tab = copy/move them into that tab's folder.
                 self.drop_target(el, dir, t, cx).into_any_element()
             })

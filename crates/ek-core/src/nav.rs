@@ -182,11 +182,16 @@ pub struct Tabs {
     pub tabs: Vec<Tab>,
     pub active: usize,
     next_id: u64,
+    /// Recently closed tabs, newest last, with the index they had (for Ctrl+Shift+T).
+    closed: Vec<(usize, Tab)>,
 }
+
+/// How many closed tabs Ctrl+Shift+T can bring back.
+pub const CLOSED_TABS_KEPT: usize = 20;
 
 impl Tabs {
     pub fn new(start: PathBuf) -> Self {
-        Tabs { tabs: vec![Tab::new(0, start)], active: 0, next_id: 1 }
+        Tabs { tabs: vec![Tab::new(0, start)], active: 0, next_id: 1, closed: Vec::new() }
     }
     pub fn active_tab(&self) -> &Tab {
         &self.tabs[self.active]
@@ -208,10 +213,65 @@ impl Tabs {
             return;
         }
         let Some(i) = self.index_of(id) else { return };
-        self.tabs.remove(i);
+        let mut tab = self.tabs.remove(i);
+        tab.selection.clear();
+        self.closed.push((i, tab));
+        if self.closed.len() > CLOSED_TABS_KEPT {
+            self.closed.remove(0);
+        }
         if i < self.active || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
+    }
+    /// Reopen the most recently closed tab at its old position, with its history,
+    /// view and sort. Returns its new id.
+    pub fn reopen_closed(&mut self) -> Option<u64> {
+        let (i, mut tab) = self.closed.pop()?;
+        tab.id = self.next_id;
+        self.next_id += 1;
+        let i = i.min(self.tabs.len());
+        self.tabs.insert(i, tab);
+        self.active = i;
+        Some(self.tabs[i].id)
+    }
+    pub fn has_closed(&self) -> bool {
+        !self.closed.is_empty()
+    }
+    /// Copy of a tab (same folder, history, view and sort) right after it; becomes active.
+    pub fn duplicate(&mut self, id: u64) -> Option<u64> {
+        let i = self.index_of(id)?;
+        let mut tab = self.tabs[i].clone();
+        tab.id = self.next_id;
+        self.next_id += 1;
+        tab.selection.clear();
+        self.tabs.insert(i + 1, tab);
+        self.active = i + 1;
+        Some(self.tabs[i + 1].id)
+    }
+    /// Close every tab but `id` (all of them can be reopened).
+    pub fn close_others(&mut self, id: u64) {
+        if self.index_of(id).is_none() {
+            return;
+        }
+        // Right to left, so reopening restores the original order.
+        let others: Vec<u64> = self.tabs.iter().rev().map(|t| t.id).filter(|&t| t != id).collect();
+        for o in others {
+            self.close(o);
+        }
+        self.activate(id);
+    }
+    /// Take a tab out (moved to another window): not remembered as closed.
+    /// The last tab cannot be taken.
+    pub fn detach(&mut self, id: u64) -> Option<Tab> {
+        if self.tabs.len() <= 1 {
+            return None;
+        }
+        let i = self.index_of(id)?;
+        let tab = self.tabs.remove(i);
+        if i < self.active || self.active >= self.tabs.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+        Some(tab)
     }
     pub fn activate(&mut self, id: u64) {
         if let Some(i) = self.index_of(id) {
@@ -452,5 +512,83 @@ sort_entries, SortSpec};
         assert!(!Selection::is_open_click(2, None, a, false, false));
         assert!(!Selection::is_open_click(2, Some(a), a, true, false));
         assert!(!Selection::is_open_click(2, Some(a), a, false, true));
+    }
+
+    #[test]
+    fn closed_tabs_come_back_where_they_were_with_their_state() {
+        let mut t = Tabs::new(PathBuf::from("/a"));
+        t.open(PathBuf::from("/b"));
+        t.open(PathBuf::from("/c"));
+        t.tabs[1].history.navigate(PathBuf::from("/b/deep"));
+        t.tabs[1].view = crate::viewmode::ViewLevel::LargeIcons;
+        let b = t.tabs[1].id;
+        t.close(b);
+        assert!(t.has_closed());
+        let id = t.reopen_closed().unwrap();
+        assert_eq!(t.tabs[1].id, id, "back at index 1");
+        assert_ne!(id, b, "fresh id");
+        assert_eq!(t.tabs[1].history.current(), Path::new("/b/deep"));
+        assert!(t.tabs[1].history.can_back(), "history kept");
+        assert_eq!(t.tabs[1].view, crate::viewmode::ViewLevel::LargeIcons);
+        assert_eq!(t.active, 1);
+        assert_eq!(t.reopen_closed(), None);
+    }
+
+    #[test]
+    fn reopen_order_is_newest_first_and_bounded() {
+        let mut t = Tabs::new(PathBuf::from("/0"));
+        for i in 1..=(CLOSED_TABS_KEPT + 5) {
+            let id = t.open(PathBuf::from(format!("/{i}")));
+            t.close(id);
+        }
+        let first = t.reopen_closed().unwrap();
+        let p = t.tabs.iter().find(|x| x.id == first).unwrap().history.current().to_path_buf();
+        assert_eq!(p, PathBuf::from(format!("/{}", CLOSED_TABS_KEPT + 5)));
+        let mut n = 1;
+        while t.reopen_closed().is_some() {
+            n += 1;
+        }
+        assert_eq!(n, CLOSED_TABS_KEPT);
+    }
+
+    #[test]
+    fn duplicate_goes_right_after_and_copies_state() {
+        let mut t = Tabs::new(PathBuf::from("/a"));
+        t.open(PathBuf::from("/b"));
+        let a = t.tabs[0].id;
+        t.tabs[0].sort.key = crate::SortKey::Size;
+        let d = t.duplicate(a).unwrap();
+        assert_eq!(t.tabs[1].id, d);
+        assert_eq!(t.tabs[1].history.current(), Path::new("/a"));
+        assert_eq!(t.tabs[1].sort.key, crate::SortKey::Size);
+        assert!(t.tabs[1].selection.is_empty(), "selection is not copied");
+        assert_eq!(t.active, 1);
+        assert_eq!(t.duplicate(999), None);
+    }
+
+    #[test]
+    fn close_others_keeps_one_and_remembers_the_rest() {
+        let mut t = Tabs::new(PathBuf::from("/a"));
+        let b = t.open(PathBuf::from("/b"));
+        t.open(PathBuf::from("/c"));
+        t.close_others(b);
+        assert_eq!(t.tabs.len(), 1);
+        assert_eq!(t.tabs[0].id, b);
+        assert_eq!(t.active, 0);
+        t.reopen_closed();
+        t.reopen_closed();
+        let paths: Vec<_> = t.tabs.iter().map(|x| x.history.current().to_path_buf()).collect();
+        assert_eq!(paths, [PathBuf::from("/a"), PathBuf::from("/b"), PathBuf::from("/c")]);
+    }
+
+    #[test]
+    fn detach_takes_a_tab_without_remembering_it() {
+        let mut t = Tabs::new(PathBuf::from("/a"));
+        let b = t.open(PathBuf::from("/b"));
+        let tab = t.detach(b).unwrap();
+        assert_eq!(tab.history.current(), Path::new("/b"));
+        assert_eq!(t.tabs.len(), 1);
+        assert!(!t.has_closed());
+        assert!(t.detach(t.tabs[0].id).is_none(), "last tab stays");
     }
 }

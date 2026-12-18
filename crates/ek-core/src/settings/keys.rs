@@ -32,10 +32,16 @@ pub enum Action {
     ToggleHidden,
     OpenSettings,
     ComputeSizes,
+    ReopenTab,
+    DuplicateTab,
+    ToggleDualPane,
+    CopyToOther,
+    MoveToOther,
+    GlobalSearch,
 }
 
 impl Action {
-    pub const ALL: [Action; 21] = [
+    pub const ALL: [Action; 27] = [
         Action::Copy,
         Action::Cut,
         Action::Paste,
@@ -57,6 +63,12 @@ impl Action {
         Action::ToggleHidden,
         Action::OpenSettings,
         Action::ComputeSizes,
+        Action::ReopenTab,
+        Action::DuplicateTab,
+        Action::ToggleDualPane,
+        Action::CopyToOther,
+        Action::MoveToOther,
+        Action::GlobalSearch,
     ];
 
     /// The snake_case name used in settings.toml.
@@ -83,6 +95,12 @@ impl Action {
             Action::ToggleHidden => "toggle_hidden",
             Action::OpenSettings => "open_settings",
             Action::ComputeSizes => "compute_sizes",
+            Action::ReopenTab => "reopen_tab",
+            Action::DuplicateTab => "duplicate_tab",
+            Action::ToggleDualPane => "toggle_dual_pane",
+            Action::CopyToOther => "copy_to_other",
+            Action::MoveToOther => "move_to_other",
+            Action::GlobalSearch => "global_search",
         }
     }
 
@@ -101,7 +119,7 @@ impl Default for Keymap {
     /// Windows Explorer's shortcuts, plus `ctrl-,` for settings and `ctrl-shift-s` for sizes.
     fn default() -> Self {
         use Action::*;
-        let pairs: [(&str, Action); 24] = [
+        let pairs: [(&str, Action); 30] = [
             ("ctrl-c", Copy),
             ("ctrl-x", Cut),
             ("ctrl-v", Paste),
@@ -126,6 +144,12 @@ impl Default for Keymap {
             ("ctrl-h", ToggleHidden),
             ("ctrl-,", OpenSettings),
             ("ctrl-shift-s", ComputeSizes),
+            ("ctrl-shift-t", ReopenTab),
+            ("ctrl-shift-k", DuplicateTab),
+            ("ctrl-shift-d", ToggleDualPane),
+            ("shift-f5", CopyToOther),
+            ("shift-f6", MoveToOther),
+            ("ctrl-shift-f", GlobalSearch),
         ];
         Keymap(pairs.iter().map(|&(k, a)| (k.to_string(), a)).collect())
     }
@@ -316,6 +340,12 @@ mod tests {
             ("ctrl-a", Action::SelectAll),
             ("ctrl-h", Action::ToggleHidden),
             ("ctrl-,", Action::OpenSettings),
+            ("ctrl-shift-t", Action::ReopenTab),
+            ("ctrl-shift-k", Action::DuplicateTab),
+            ("ctrl-shift-d", Action::ToggleDualPane),
+            ("shift-f5", Action::CopyToOther),
+            ("shift-f6", Action::MoveToOther),
+            ("ctrl-shift-f", Action::GlobalSearch),
         ] {
             assert_eq!(k.action_for(keys), Some(action), "{keys}");
         }

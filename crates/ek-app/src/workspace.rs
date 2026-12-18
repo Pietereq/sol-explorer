@@ -265,6 +265,39 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn reopen_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.tabs.reopen_closed() {
+            self.activate_tab(id, cx);
+        }
+    }
+
+    pub fn duplicate_tab(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(new) = self.tabs.duplicate(id) {
+            self.activate_tab(new, cx);
+        }
+    }
+
+    pub fn close_other_tabs(&mut self, id: u64, cx: &mut Context<Self>) {
+        let others: Vec<u64> = self.tabs.tabs.iter().map(|t| t.id).filter(|&t| t != id).collect();
+        self.tabs.close_others(id);
+        for o in others {
+            self.views.remove(&o);
+        }
+        self.activate_tab(id, cx);
+    }
+
+    /// Move a tab into a window of its own (the last tab is copied instead).
+    pub fn tab_to_window(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(dir) = self.tabs.tabs.iter().find(|t| t.id == id).map(|t| t.history.current().to_path_buf()) else { return };
+        if self.tabs.detach(id).is_some() {
+            self.views.remove(&id);
+            let active = self.active_id();
+            self.activate_tab(active, cx);
+        }
+        let target = if dir.as_os_str().is_empty() { crate::cli::StartTarget::ThisPc } else { crate::cli::StartTarget::Folder(dir) };
+        crate::open_main_window(cx, target).detach();
+    }
+
     pub fn activate_tab(&mut self, id: u64, cx: &mut Context<Self>) {
         self.tabs.activate(id);
         if !self.views.contains_key(&id) {
@@ -1027,6 +1060,11 @@ impl Workspace {
             .on_action(cx.listener(|ws, _: &CloseTab, _, cx| {
                 let id = ws.active_id();
                 ws.close_tab(id, cx)
+            }))
+            .on_action(cx.listener(|ws, _: &ReopenTab, _, cx| ws.reopen_tab(cx)))
+            .on_action(cx.listener(|ws, _: &DuplicateTab, _, cx| {
+                let id = ws.active_id();
+                ws.duplicate_tab(id, cx)
             }))
             .on_action(cx.listener(|ws, _: &NextTab, _, cx| {
                 ws.tabs.next();

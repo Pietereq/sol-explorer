@@ -16,6 +16,8 @@ pub enum DropdownKind {
     Sort,
     View,
     More,
+    /// Right-click menu of a tab in the sidebar.
+    Tab(u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +37,11 @@ pub enum DropAction {
     Settings,
     /// Exit completely, also the background Win+E helper.
     Quit,
+    DuplicateTab(u64),
+    TabToWindow(u64),
+    CloseTab(u64),
+    CloseOtherTabs(u64),
+    ReopenTab,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +63,10 @@ pub struct Shown {
     pub hidden: bool,
     pub checkboxes: bool,
     pub pane: SidePane,
+    /// A closed tab can be reopened (Ctrl+Shift+T).
+    pub has_closed: bool,
+    /// More than one tab is open.
+    pub many_tabs: bool,
 }
 
 /// Menu icon for a view level.
@@ -102,6 +113,22 @@ pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group
             v.push(item("Ukryte elementy", Some("eye"), shown.hidden, DropAction::ToggleHidden));
             v
         }
+        DropdownKind::Tab(id) => {
+            let mut v = vec![
+                item("Duplikuj kartę", Some("copy"), false, DropAction::DuplicateTab(id)),
+                item("Przenieś do nowego okna", Some("external-link"), false, DropAction::TabToWindow(id)),
+            ];
+            if shown.many_tabs {
+                v.push(Separator);
+                v.push(item("Zamknij kartę", Some("x"), false, DropAction::CloseTab(id)));
+                v.push(item("Zamknij inne karty", None, false, DropAction::CloseOtherTabs(id)));
+            }
+            if shown.has_closed {
+                v.push(Separator);
+                v.push(item("Przywróć zamkniętą kartę", Some("rotate-ccw"), false, DropAction::ReopenTab));
+            }
+            v
+        }
         DropdownKind::More => vec![
             item("Zaznacz wszystko", Some("square-check-big"), false, DropAction::SelectAll),
             item("Odwróć zaznaczenie", None, false, DropAction::InvertSelection),
@@ -118,6 +145,13 @@ impl Workspace {
     pub(crate) fn open_dropdown(&mut self, kind: DropdownKind, ev: &ClickEvent, cx: &mut Context<Self>) {
         let was = self.dropdown.as_ref().map(|d| d.kind);
         self.dropdown = (was != Some(kind)).then(|| Dropdown { kind, anchor: ev.position() });
+        self.menu = None;
+        cx.notify();
+    }
+
+    /// Open a menu at a point (right-click menus that reuse the dropdown look).
+    pub(crate) fn open_dropdown_at(&mut self, kind: DropdownKind, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.dropdown = Some(Dropdown { kind, anchor: at });
         self.menu = None;
         cx.notify();
     }
@@ -169,6 +203,11 @@ impl Workspace {
             }
             DropAction::Settings => self.toggle_settings(window, cx),
             DropAction::Quit => cx.quit(),
+            DropAction::DuplicateTab(t) => self.duplicate_tab(t, cx),
+            DropAction::TabToWindow(t) => self.tab_to_window(t, cx),
+            DropAction::CloseTab(t) => self.close_tab(t, cx),
+            DropAction::CloseOtherTabs(t) => self.close_other_tabs(t, cx),
+            DropAction::ReopenTab => self.reopen_tab(cx),
         }
         cx.notify();
     }
@@ -247,6 +286,8 @@ impl Workspace {
             hidden: self.settings.show_hidden,
             checkboxes: self.settings.layout.item_checkboxes,
             pane: self.settings.layout.side_pane,
+            has_closed: self.tabs.has_closed(),
+            many_tabs: self.tabs.tabs.len() > 1,
         };
         let items = dropdown_items(d.kind, tab.sort, tab.view, tab.group, shown);
         let mut col = div()
@@ -311,8 +352,30 @@ mod tests {
     }
 
     #[test]
+    fn tab_menu_offers_close_only_with_other_tabs_and_reopen_only_when_possible() {
+        let actions = |shown: Shown| -> Vec<DropAction> {
+            dropdown_items(DropdownKind::Tab(7), SortSpec::default(), ViewLevel::Details, GroupBy::None, shown)
+                .into_iter()
+                .filter_map(|i| if let DropItem::Item { action, .. } = i { Some(action) } else { None })
+                .collect()
+        };
+        assert_eq!(actions(Shown::default()), vec![DropAction::DuplicateTab(7), DropAction::TabToWindow(7)]);
+        let all = actions(Shown { many_tabs: true, has_closed: true, ..Shown::default() });
+        assert_eq!(
+            all,
+            vec![
+                DropAction::DuplicateTab(7),
+                DropAction::TabToWindow(7),
+                DropAction::CloseTab(7),
+                DropAction::CloseOtherTabs(7),
+                DropAction::ReopenTab
+            ]
+        );
+    }
+
+    #[test]
     fn view_menu_lists_every_level_and_checks_the_current_one() {
-        let shown = Shown { hidden: true, checkboxes: false, pane: SidePane::Preview };
+        let shown = Shown { hidden: true, checkboxes: false, pane: SidePane::Preview, ..Shown::default() };
         let items = dropdown_items(DropdownKind::View, SortSpec::default(), ViewLevel::LargeIcons, GroupBy::None, shown);
         let views: Vec<_> = items
             .iter()

@@ -29,6 +29,12 @@ pub fn action_label(a: Action) -> &'static str {
         Action::ToggleHidden => "Pokaż/ukryj ukryte pliki",
         Action::OpenSettings => "Ustawienia",
         Action::ComputeSizes => "Oblicz rozmiary folderów",
+        Action::ReopenTab => "Przywróć zamkniętą kartę",
+        Action::DuplicateTab => "Duplikuj kartę",
+        Action::ToggleDualPane => "Dwa panele",
+        Action::CopyToOther => "Kopiuj do drugiego panelu",
+        Action::MoveToOther => "Przenieś do drugiego panelu",
+        Action::GlobalSearch => "Szukaj na całym komputerze",
     }
 }
 

@@ -36,7 +36,7 @@ fn target_of(req: &Request) -> cli::StartTarget {
 }
 
 /// Open a main window showing `start`.
-fn open_main_window(cx: &mut App, start: cli::StartTarget) -> gpui::Task<anyhow::Result<gpui::WindowHandle<workspace::Workspace>>> {
+pub(crate) fn open_main_window(cx: &mut App, start: cli::StartTarget) -> gpui::Task<anyhow::Result<gpui::WindowHandle<workspace::Workspace>>> {
     let mut ws_state = workspace::Startup::load();
     ws_state.start = start;
     let dark = theme::is_dark(cx.window_appearance());
