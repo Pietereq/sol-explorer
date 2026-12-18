@@ -1,52 +1,70 @@
-# Kometa ☄ Eksplorator
+<p align="center">
+  <img src="docs/banner.svg" alt="Sol Explorer" width="100%">
+</p>
 
-Lekki i bardzo szybki eksplorator plików dla Windows 10/11, w Rust z interfejsem w GPUI.
-Okno nigdy nie czeka na dysk ani sieć, a rozmiary folderów widać tak jak rozmiary plików.
-Wygląd inspirowany [Arke](https://github.com/Koimsurai/Arke), ale to własny kod: nic nie jest skopiowane z Arke.
+<p align="center">
+  <a href="../../releases/latest"><img alt="Pobierz" src="https://img.shields.io/github/v/release/Pietereq/sol-explorer?label=pobierz&color=ff9f43&style=for-the-badge"></a>
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&logo=windows">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-GPUI-b7410e?style=for-the-badge&logo=rust">
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/licencja-MIT-3da639?style=for-the-badge"></a>
+</p>
 
-## Pobierz
+**Sol Explorer** to lekki i bardzo szybki eksplorator plików dla Windows, alternatywa dla systemowego Eksploratora.
+Okno nigdy nie czeka na dysk ani sieć, folder ze 100 000 plików otwiera się w ułamku sekundy, a rozmiary
+folderów widać tak samo jak rozmiary plików. Napisany w Rust, z interfejsem renderowanym na GPU (GPUI).
 
-Najnowsza wersja jest w zakładce **[Releases](../../releases/latest)**:
+## ⬇️ Pobierz
 
-- `Eksplorator-<wersja>-setup.exe`: instalator. Nie wymaga uprawnień administratora, instaluje do
-  `%LOCALAPPDATA%\Programs\Eksplorator`, dodaje skrót do menu Start i się odinstalowuje
-  (Ustawienia Windows → Aplikacje).
-- `Eksplorator-<wersja>-portable.exe`: sam program, bez instalacji.
+Wejdź w **[Releases](../../releases/latest)** i pobierz:
 
-**Aktualizacje:** zainstalowany Eksplorator sam sprawdza przy starcie i raz dziennie, czy na GitHubie jest
-nowsza wersja. Jeśli jest, na dole okna pojawia się pasek „Zainstaluj”: program pobiera instalator, aktualizuje się
-i uruchamia ponownie. Ręcznie: Ustawienia → Integracja → Aktualizacje → „Sprawdź teraz”.
+| Plik | Co to jest |
+|------|------------|
+| `SolExplorer-<wersja>-setup.exe` | **Instalator** (zalecany). Bez uprawnień administratora, instaluje do `%LOCALAPPDATA%\Programs\Sol Explorer`, dodaje skrót do menu Start, odinstalowanie w Ustawieniach Windows → Aplikacje. |
+| `SolExplorer-<wersja>-portable.exe` | Sam program, bez instalacji. |
 
-## Co potrafi
+Windows SmartScreen może ostrzec przy pierwszym uruchomieniu, bo program nie jest podpisany certyfikatem:
+kliknij **Więcej informacji → Uruchom mimo to**.
 
-- **Błyskawiczne wyszukiwanie na wszystkich dyskach** (Ctrl+Shift+F), jak Everything: wyniki w trakcie pisania,
-  filtry `ext:pdf`, `size:>10mb`, `data:tydzień`, `typ:folder`, `*.jpg`; wszystkie wyniki jako karta.
-- **Szybki podgląd** pod spacją (obrazy, tekst, szczegóły).
-- **Karty**: w pasku bocznym lub na dole, Ctrl+Shift+T przywraca zamkniętą, duplikowanie, przeniesienie do nowego okna.
-- **Dwa panele** (Ctrl+Shift+D): Shift+F5 kopiuje, Shift+F6 przenosi do drugiego panelu.
-- **Drzewo folderów** pod dyskami, samo rozwija się do otwartego folderu.
-- **Kolorowe tagi** plików i folderów, z listą w pasku bocznym.
-- **Masowa zmiana nazw** (F2 przy kilku plikach): szablon `{name}` `{n}` `{date}` `{ext}`, znajdź i zamień, podgląd na żywo.
-- **Kolejka kopiowania**: pauza, wznawianie, konflikty raz dla wszystkich, ponowienie, podsumowanie z prędkością,
-  „kto blokuje plik” z zamykaniem programu.
-- **ZIP i 7z jak foldery**: otwieranie plików ze środka, kopiowanie, wypakowywanie.
-- **Duplikaty** (porównanie zawartości) i **porównywanie dwóch folderów**.
-- Rozmiary folderów liczone w tle, widoki jak w Windows (szczegóły, lista, kafelki, ikony), grupowanie,
-  okienko podglądu i szczegółów, zaznaczanie prostokątem i polami wyboru.
-- Motywy i edytor wyglądu oraz układu, skróty do zmiany, pełne menu kontekstowe Windows.
-- Integracja z Windows: foldery i Win+E mogą otwierać Eksplorator zamiast systemowego.
+### 🔄 Aktualizacje
 
-## Nowe wydanie (dla autora)
+Zainstalowany Sol Explorer sam sprawdza przy starcie i raz dziennie, czy na GitHubie jest nowa wersja.
+Jeśli jest, na dole okna pojawia się pasek **Zainstaluj**: program pobiera instalator, aktualizuje się
+i uruchamia ponownie. Ręcznie: **Ustawienia → Integracja → Aktualizacje → Sprawdź teraz**.
+
+## ✨ Funkcje
+
+| | |
+|---|---|
+| 🔎 **Wyszukiwanie jak Everything** | `Ctrl+Shift+F`: wyniki ze wszystkich dysków w trakcie pisania. Filtry `ext:pdf`, `size:>10mb`, `data:tydzień`, `typ:folder`, `*.jpg`; wszystkie wyniki jako karta. |
+| 👁️ **Szybki podgląd** | `Spacja`: duży podgląd obrazu, tekstu lub szczegółów; strzałki przechodzą dalej. |
+| 🗂️ **Karty** | Pionowe karty w pasku bocznym, `Ctrl+Shift+T` przywraca zamkniętą, duplikowanie, przeniesienie do nowego okna. |
+| 🪟 **Dwa panele** | `Ctrl+Shift+D`; `Shift+F5` kopiuje, `Shift+F6` przenosi do drugiego panelu. |
+| 🌳 **Drzewo folderów** | Pod dyskami, samo rozwija się do otwartego folderu. |
+| 🏷️ **Kolorowe tagi** | Na plikach i folderach, z listą w pasku bocznym; idą za plikiem przy zmianie nazwy i przenoszeniu. |
+| ✏️ **Masowa zmiana nazw** | `F2` przy kilku plikach: szablon `{name}` `{n}` `{date}` `{ext}`, znajdź i zamień, wielkość liter, podgląd na żywo. |
+| 📦 **Kolejka kopiowania** | Pauza i wznawianie, konflikty raz dla wszystkich, ponowienie po błędzie, prędkość, „kto blokuje plik” z zamykaniem programu. |
+| 🗜️ **ZIP i 7z jak foldery** | Wchodzenie do archiwum dwuklikiem, otwieranie plików ze środka, kopiowanie i wypakowywanie. |
+| 🧬 **Duplikaty i porównanie** | Wyszukiwanie identycznych plików (po zawartości) i porównywanie dwóch folderów. |
+| 📏 **Rozmiary folderów** | Liczone w tle, najpierw dla widocznych wierszy; dyski sieciowe i wymienne na żądanie. |
+| 🎨 **Wygląd** | Kilkanaście motywów (także szklane i OLED), edytor wyglądu i układu, widoki jak w Windows, grupowanie, okienko podglądu. |
+| ⌨️ **Skróty** | Zgodne z Eksploratorem Windows i do zmiany w ustawieniach. |
+| 🪄 **Integracja z Windows** | Foldery i `Win+E` mogą otwierać Sol Explorer; pełne menu kontekstowe Windows, schowek i przeciąganie do innych programów. |
+
+Wygląd inspirowany [Arke](https://github.com/Koimsurai/Arke), ale to w całości własny kod: nic nie jest skopiowane z Arke.
+
+## 🚀 Nowe wydanie (dla autora)
 
 1. Podbij `version` w `Cargo.toml` (np. `0.3.0`) i zatwierdź zmianę.
 2. `git tag v0.3.0 && git push origin main v0.3.0`
-3. Workflow „Wydanie” zbuduje program i instalator (Inno Setup) i opublikuje je w Releases.
+3. Workflow **Wydanie** zbuduje program i instalator (Inno Setup) i opublikuje je w Releases.
    Zainstalowane kopie zaproponują aktualizację same.
 
 Instalator lokalnie: `cargo build --release -p ek-app`, potem
-`iscc /DAppVersion=0.3.0 /DRepo=Pietereq/kometa installer\eksplorator.iss`.
+`iscc /DAppVersion=0.3.0 installer\sol-explorer.iss`.
 
-## Wymagania
+## 🛠️ Budowanie ze źródeł
+
+### Wymagania
 
 - Windows 10 lub 11, x64.
 - Najnowszy stabilny Rust. GPUI wymaga świeżego kompilatora, więc przed budowaniem:
@@ -55,13 +73,13 @@ Instalator lokalnie: `cargo build --release -p ek-app`, potem
   rustup update stable
   ```
 
-## Budowanie i uruchamianie
+### Budowanie i uruchamianie
 
 ```
 cargo run --release -p ek-app
 ```
 
-Gotowy plik: `target\release\eksplorator.exe`. Pierwsza kompilacja trwa kilka minut.
+Gotowy plik: `target\release\eksplorator.exe` (nazwa pliku programu zostaje, żeby nie gubić ustawień). Pierwsza kompilacja trwa kilka minut.
 
 Testy:
 
@@ -121,7 +139,7 @@ Akcje, których nie ma w pliku, zachowują skróty domyślne.
 
 ## Ustawienia i motywy
 
-- Ustawienia: `%APPDATA%\Eksplorator\settings.toml`
+- Ustawienia: `%APPDATA%\Eksplorator\settings.toml` (folder ma starą nazwę roboczą projektu)
 - Motywy: `%APPDATA%\Eksplorator\themes\*.toml`
 
 Oba pliki można edytować ręcznie. Uszkodzony `settings.toml` nie blokuje startu: jest przenoszony do

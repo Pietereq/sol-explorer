@@ -1,5 +1,8 @@
 //! Platform-independent logic of Eksplorator.
 pub const APP_NAME: &str = "Eksplorator";
+/// Name shown to people (window title, installer, menus). `APP_NAME` stays the
+/// folder name for settings, so existing settings are kept.
+pub const DISPLAY_NAME: &str = "Sol Explorer";
 
 pub mod archive;
 pub mod cancel;

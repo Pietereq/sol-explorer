@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 /// the `EK_REPO` variable the GitHub workflow sets; local builds don't check for updates.
 pub const REPO: &str = match option_env!("EK_REPO") {
     Some(r) => r,
-    None => "Pietereq/kometa",
+    None => "Pietereq/sol-explorer",
 };
 
 /// This build knows where to look for updates.

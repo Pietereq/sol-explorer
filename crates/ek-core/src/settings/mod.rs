@@ -94,7 +94,7 @@ impl Settings {
     }
 }
 
-const HEADER: &str = "# Ustawienia Eksploratora. Brakujące pola przyjmują wartości domyślne.\n\n";
+const HEADER: &str = "# Ustawienia Sol Explorer. Brakujące pola przyjmują wartości domyślne.\n\n";
 
 /// Loads settings and all themes (bundled + `dir/themes/*.toml`) from `dir`.
 /// Never fails; problems are returned as human-readable warnings.

@@ -58,7 +58,7 @@ pub(crate) fn open_main_window(cx: &mut App, start: cli::StartTarget) -> gpui::T
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(520.0), px(320.0))),
             titlebar: Some(TitlebarOptions {
-                title: Some(ek_core::APP_NAME.into()),
+                title: Some(ek_core::DISPLAY_NAME.into()),
                 appears_transparent: custom,
                 traffic_light_position: Some(point(px(12.), px(12.))),
             }),

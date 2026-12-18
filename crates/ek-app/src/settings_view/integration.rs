@@ -117,14 +117,14 @@ impl SettingsPage {
         out.push(heading("Integracja z Windows", t));
         out.push(note(status_line(st.status, supported), t));
 
-        let folders = checkbox("set-int-folders", "Otwieraj foldery w Eksploratorze zamiast w Eksploratorze Windows", status.folders, t);
+        let folders = checkbox("set-int-folders", "Otwieraj foldery w Sol Explorer zamiast w Eksploratorze Windows", status.folders, t);
         out.push(if ready {
             let on = !status.folders;
             folders.on_click(cx.listener(move |p, _, _, cx| p.integration_job(Job::Folders(on), cx))).into_any_element()
         } else {
             disabled(folders).into_any_element()
         });
-        let win_e = checkbox("set-int-win-e", "Win+E otwiera Eksplorator", status.win_e, t);
+        let win_e = checkbox("set-int-win-e", "Win+E otwiera Sol Explorer", status.win_e, t);
         out.push(if ready {
             let on = !status.win_e;
             win_e.on_click(cx.listener(move |p, _, _, cx| p.integration_job(Job::WinE(on), cx))).into_any_element()
@@ -134,7 +134,7 @@ impl SettingsPage {
         out.push(note(
             "Zmiany dotyczą tylko Twojego konta (bez uprawnień administratora) i w każdej chwili można je cofnąć — \
              po wyłączeniu wracają poprzednie ustawienia. Ten komputer, Kosz i Panel sterowania dalej otwierają się w Eksploratorze Windows. \
-             Nowsze Windows 11 przekazuje Win+E prosto do swojego Eksploratora, dlatego przy włączonym Win+E Eksplorator działa w tle \
+             Nowsze Windows 11 przekazuje Win+E prosto do swojego Eksploratora, dlatego przy włączonym Win+E Sol Explorer działa w tle \
              (także po zamknięciu okna) i uruchamia się w tle przy logowaniu.",
             t,
         ));
@@ -184,7 +184,7 @@ impl SettingsPage {
                 .into_any_element(),
         );
         out.push(note(
-            "Eksplorator zapamiętuje nazwy wszystkich plików na dyskach lokalnych (budowane w tle, zapis w index.bin obok ustawień), \
+            "Sol Explorer zapamiętuje nazwy wszystkich plików na dyskach lokalnych (budowane w tle, zapis w index.bin obok ustawień), \
              więc wyniki pojawiają się w trakcie pisania. Indeks odświeża się przy starcie i co 10 minut przy otwieraniu wyszukiwania. \
              Na milion plików zajmuje około 50 MB pamięci.",
             t,
@@ -195,7 +195,7 @@ impl SettingsPage {
         let start = button("set-int-start", "Dodaj do menu Start", t);
         let can = supported && !st.busy;
         out.push(
-            row("Eksplorator.lnk", t)
+            row("Sol Explorer.lnk", t)
                 .child(if can {
                     desktop.on_click(cx.listener(|p, _, _, cx| p.integration_job(Job::Shortcut(ShortcutPlace::Desktop), cx))).into_any_element()
                 } else {

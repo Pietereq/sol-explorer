@@ -148,7 +148,7 @@ pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group
             item("Właściwości", None, false, DropAction::Properties),
             item("Ustawienia", Some("settings"), false, DropAction::Settings),
             Separator,
-            item("Zakończ Eksplorator", Some("x"), false, DropAction::Quit),
+            item("Zakończ Sol Explorer", Some("x"), false, DropAction::Quit),
         ],
     }
 }

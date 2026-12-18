@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/>
+      <stop offset="1" stop-color="#1a1f2b"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffe08a"/>
+      <stop offset="0.55" stop-color="#ffb347"/>
+      <stop offset="1" stop-color="#ff7a3d"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffb347" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#ffb347" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="300" rx="24" fill="url(#bg)"/>
+  <circle cx="190" cy="150" r="120" fill="url(#glow)"/>
+  <g stroke="#ffb347" stroke-width="6" stroke-linecap="round" opacity="0.9">
+    <line x1="190" y1="62" x2="190" y2="80"/><line x1="190" y1="220" x2="190" y2="238"/>
+    <line x1="102" y1="150" x2="120" y2="150"/><line x1="260" y1="150" x2="278" y2="150"/>
+    <line x1="128" y1="88" x2="141" y2="101"/><line x1="239" y1="199" x2="252" y2="212"/>
+    <line x1="252" y1="88" x2="239" y2="101"/><line x1="141" y1="199" x2="128" y2="212"/>
+  </g>
+  <circle cx="190" cy="150" r="52" fill="url(#sun)"/>
+  <text x="330" y="150" font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif" font-size="78" font-weight="700" fill="#f3f5f9">Sol Explorer</text>
+  <text x="333" y="205" font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif" font-size="28" fill="#9aa4b5">Błyskawiczny eksplorator plików dla Windows · Rust + GPUI</text>
+</svg>

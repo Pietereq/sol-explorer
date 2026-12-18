@@ -11,7 +11,7 @@ pub enum ShortcutPlace {
 }
 
 /// File name of the shortcut.
-pub const SHORTCUT_NAME: &str = "Eksplorator.lnk";
+pub const SHORTCUT_NAME: &str = "Sol Explorer.lnk";
 
 /// Full path of the shortcut inside `dir`.
 pub fn shortcut_path(dir: &Path) -> PathBuf {
@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn path_in_dir() {
-        assert_eq!(shortcut_path(Path::new("/x/Desktop")), Path::new("/x/Desktop/Eksplorator.lnk"));
+        assert_eq!(shortcut_path(Path::new("/x/Desktop")), Path::new("/x/Desktop/Sol Explorer.lnk"));
     }
 
     #[test]
@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     #[cfg(windows)]
-    #[ignore = "writes Eksplorator.lnk to the desktop"]
+    #[ignore = "writes Sol Explorer.lnk to the desktop"]
     fn smoke_desktop() {
         let exe = std::env::current_exe().expect("exe");
         let p = create_shortcut(ShortcutPlace::Desktop, &exe).expect("lnk");

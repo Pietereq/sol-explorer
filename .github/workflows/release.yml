@@ -3,7 +3,7 @@ name: Wydanie
 # Nowe wydanie: podbij wersję w Cargo.toml, potem
 #   git tag v0.2.0 && git push origin v0.2.0
 # Workflow zbuduje program i instalator i opublikuje je jako wydanie na GitHubie.
-# Zainstalowane Eksploratory znajdą je same (Ustawienia → Integracja → Aktualizacje).
+# Zainstalowane kopie Sol Explorer znajdą je same (Ustawienia → Integracja → Aktualizacje).
 
 on:
   push:
@@ -47,15 +47,15 @@ jobs:
       - name: Instalator
         shell: pwsh
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.ver.outputs.version }}" "/DRepo=${{ github.repository }}" installer\eksplorator.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.ver.outputs.version }}" "/DRepo=${{ github.repository }}" installer\sol-explorer.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
-          Copy-Item target\release\eksplorator.exe "installer\Output\Eksplorator-${{ steps.ver.outputs.version }}-portable.exe"
+          Copy-Item target\release\eksplorator.exe "installer\Output\SolExplorer-${{ steps.ver.outputs.version }}-portable.exe"
 
       - name: Wydanie na GitHubie
         uses: softprops/action-gh-release@v2
         with:
-          name: Eksplorator ${{ steps.ver.outputs.version }}
+          name: Sol Explorer ${{ steps.ver.outputs.version }}
           generate_release_notes: true
           files: |
-            installer/Output/Eksplorator-${{ steps.ver.outputs.version }}-setup.exe
-            installer/Output/Eksplorator-${{ steps.ver.outputs.version }}-portable.exe
+            installer/Output/SolExplorer-${{ steps.ver.outputs.version }}-setup.exe
+            installer/Output/SolExplorer-${{ steps.ver.outputs.version }}-portable.exe

@@ -37,7 +37,7 @@ use std::path::Path;
 /// Our verb under `Directory\shell` / `Drive\shell`.
 pub const VERB: &str = "openineksplorator";
 /// Its label in the context menu.
-pub const VERB_LABEL: &str = "Otwórz w Eksploratorze";
+pub const VERB_LABEL: &str = "Otwórz w Sol Explorer";
 /// Where the previous values are kept (relative to HKCU).
 pub const BACKUP_KEY: &str = r"Software\Eksplorator\Backup";
 const APP_KEY: &str = r"Software\Eksplorator";

@@ -109,7 +109,7 @@ impl Workspace {
         cx.notify();
         let rel = r.clone();
         let task = cx.background_spawn(async move {
-            let dir = std::env::temp_dir().join("Eksplorator-aktualizacja");
+            let dir = std::env::temp_dir().join("SolExplorer-aktualizacja");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let file = dir.join(&rel.installer_name);
             ek_shell::update::download(&rel.installer_url, &file)?;
@@ -174,9 +174,9 @@ impl Workspace {
                 .border_color(t.accent)
                 .child(icon("refresh-cw", px(15.), t.accent))
                 .child(div().flex_1().child(if busy {
-                    format!("Pobieram Eksplorator {v}… program uruchomi się ponownie sam.")
+                    format!("Pobieram Sol Explorer {v}… program uruchomi się ponownie sam.")
                 } else {
-                    format!("Dostępna nowa wersja Eksploratora: {v} (masz {CURRENT}).")
+                    format!("Dostępna nowa wersja Sol Explorer: {v} (masz {CURRENT}).")
                 }))
                 .when(!busy, |d| {
                     d.when(!page.is_empty(), |d| {

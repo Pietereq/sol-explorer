@@ -13,7 +13,7 @@ fn curl() -> Command {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         c.creation_flags(CREATE_NO_WINDOW);
     }
-    c.args(["--fail", "--silent", "--show-error", "--location", "--user-agent", "Eksplorator-updater"]);
+    c.args(["--fail", "--silent", "--show-error", "--location", "--user-agent", "SolExplorer-updater"]);
     c
 }
 
