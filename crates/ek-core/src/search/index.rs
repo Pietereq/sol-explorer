@@ -58,7 +58,6 @@ fn skip_dir(name: &str) -> bool {
 /// Nodes of one subtree built by one thread; parents are local (NONE = the subtree's top).
 #[derive(Default)]
 struct Chunk {
-    top: u32,
     nodes: Vec<Node>,
     names: String,
 }
