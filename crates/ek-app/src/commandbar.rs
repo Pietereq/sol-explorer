@@ -38,6 +38,8 @@ pub enum DropAction {
     Settings,
     /// The search window (Ctrl+Shift+F).
     Search,
+    FindDuplicates,
+    ComparePanes,
     /// Exit completely, also the background Win+E helper.
     Quit,
     DuplicateTab(u64),
@@ -140,6 +142,8 @@ pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group
             item("Odwróć zaznaczenie", None, false, DropAction::InvertSelection),
             Separator,
             item("Szukaj na wszystkich dyskach", Some("search"), false, DropAction::Search),
+            item("Znajdź duplikaty w tym folderze", Some("files"), false, DropAction::FindDuplicates),
+            item("Porównaj foldery z dwóch paneli", Some("git-compare"), false, DropAction::ComparePanes),
             Separator,
             item("Właściwości", None, false, DropAction::Properties),
             item("Ustawienia", Some("settings"), false, DropAction::Settings),
@@ -212,6 +216,11 @@ impl Workspace {
             }
             DropAction::Settings => self.toggle_settings(window, cx),
             DropAction::Search => self.open_search(window, cx),
+            DropAction::FindDuplicates => {
+                let d = self.current_dir();
+                self.find_duplicates_in(d, cx)
+            }
+            DropAction::ComparePanes => self.compare_panes(cx),
             DropAction::Quit => cx.quit(),
             DropAction::DuplicateTab(t) => self.duplicate_tab(t, cx),
             DropAction::TabToWindow(t) => self.tab_to_window(t, cx),
@@ -262,11 +271,11 @@ impl Workspace {
             )
             .child(sep())
             .child(self.cmd_button("cb-cut", "scissors", None, has_sel, false, &t).on_click(cx.listener(|ws, _, _, cx| {
-                ws.copy(true);
+                ws.copy(true, cx);
                 cx.notify()
             })))
             .child(self.cmd_button("cb-copy", "copy", None, has_sel, false, &t).on_click(cx.listener(|ws, _, _, cx| {
-                ws.copy(false);
+                ws.copy(false, cx);
                 cx.notify()
             })))
             .child(self.cmd_button("cb-paste", "clipboard-paste", None, in_folder, false, &t).on_click(cx.listener(|ws, _, _, cx| ws.paste(cx))))

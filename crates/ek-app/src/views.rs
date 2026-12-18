@@ -408,7 +408,7 @@ impl Workspace {
         let selected = self.tabs.active_tab().selection.contains(&e.path);
         let renaming = self.renaming.as_deref() == Some(&*e.path);
         let this_pc = self.active_view().is_some_and(|v| v.is_this_pc());
-        let size_state = (e.is_dir() && !this_pc).then(|| self.sizes.state(&e.path));
+        let size_state = (e.is_dir() && !this_pc && !ek_core::virt::is_virtual(&e.path)).then(|| self.sizes.state(&e.path));
         let skipped = matches!(size_state, Some(SizeState::Skipped));
         let name: SharedString = e.name.to_string().into();
         let base = div()

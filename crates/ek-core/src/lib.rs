@@ -1,8 +1,11 @@
 //! Platform-independent logic of Eksplorator.
 pub const APP_NAME: &str = "Eksplorator";
 
+pub mod archive;
 pub mod cancel;
+pub mod compare;
 pub mod dual;
+pub mod dupes;
 pub mod entry;
 pub mod filter;
 pub mod fmt;

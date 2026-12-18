@@ -4,6 +4,7 @@
 mod actions;
 mod anim;
 mod assets;
+mod archive_ui;
 mod batch_rename;
 mod search_ui;
 mod dual;

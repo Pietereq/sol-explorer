@@ -17,6 +17,10 @@ use crate::{CancelToken, Entry, EntryKind};
 #[derive(Debug, Clone)]
 pub enum ListEvent {
     Batch(Vec<Entry>),
+    /// Result lists: a short note per item (shown in the location column).
+    Notes(Vec<(PathBuf, String)>),
+    /// Result lists still working: what they are doing ("Szukam… 1 200 plików").
+    Status(String),
     Done { total: usize },
     Error(String),
 }

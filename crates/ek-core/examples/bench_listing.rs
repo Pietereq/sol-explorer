@@ -37,6 +37,7 @@ fn main() {
         }
         ListEvent::Done { total: t } => total = Some((start.elapsed(), t)),
         ListEvent::Error(e) => panic!("list_dir error: {e}"),
+        ListEvent::Notes(_) | ListEvent::Status(_) => {}
     });
 
     let (total_time, count) = total.expect("no Done event");

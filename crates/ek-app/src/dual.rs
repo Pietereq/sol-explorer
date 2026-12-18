@@ -46,6 +46,11 @@ impl Workspace {
             self.warnings.push("Włącz dwa panele (Ctrl+Shift+D) i otwórz folder w drugim panelu.".into());
             return;
         };
+        if self.current_archive().is_some() {
+            // Out of an archive: extract into the other pane's folder.
+            self.extract_to(dest, _cx);
+            return;
+        }
         let sources = self.selected_paths();
         if sources.is_empty() || sources.iter().any(|s| s.parent() == Some(dest.as_path()) && mv) {
             return;

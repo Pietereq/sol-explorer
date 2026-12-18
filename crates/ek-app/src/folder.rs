@@ -27,6 +27,9 @@ pub struct FolderView {
     pub list_sig: (u64, usize, ViewLevel),
     pub lines: Arc<Vec<Line>>,
     pub group_task: Option<Task<()>>,
+    /// Result lists: note per item, and what a slow list is doing while it loads.
+    pub notes: std::collections::HashMap<Arc<Path>, String>,
+    pub status: Option<String>,
 }
 
 impl FolderView {
@@ -49,6 +52,8 @@ impl FolderView {
             list_sig: (u64::MAX, 0, ViewLevel::Details),
             lines: Arc::new(Vec::new()),
             group_task: None,
+            notes: Default::default(),
+            status: None,
         }
     }
 

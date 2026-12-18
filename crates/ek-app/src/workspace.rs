@@ -466,14 +466,18 @@ impl Workspace {
         let cancel = view.cancel.clone();
         let virt = ek_core::virt::Virtual::parse(&dir);
         let inputs = crate::results::Inputs { labels: self.labels.clone() };
-        std::thread::spawn(move || {
-            let mut send = |ev| {
+        std::thread::spawn(move || match virt {
+            Some(v) => crate::results::produce(
+                v,
+                inputs,
+                &cancel,
+                Arc::new(move |ev| {
+                    let _ = tx.unbounded_send(ev);
+                }),
+            ),
+            None => list_dir(&dir, 2048, &cancel, &mut |ev| {
                 let _ = tx.unbounded_send(ev);
-            };
-            match virt {
-                Some(v) => crate::results::produce(v, inputs, &cancel, &mut send),
-                None => list_dir(&dir, 2048, &cancel, &mut send),
-            }
+            }),
         });
         view._task = Some(cx.spawn(async move |this, cx| {
             while let Some(first) = rx.next().await {
@@ -537,6 +541,11 @@ impl Workspace {
                     Some(st) => st.append(&mut b),
                     None => view.all.append(&mut b),
                 },
+                ListEvent::Notes(n) => view.notes.extend(n.into_iter().map(|(p, t)| (Arc::from(p.as_path()), t))),
+                ListEvent::Status(t) => {
+                    view.status = Some(t);
+                    cx.notify();
+                }
                 ListEvent::Done { .. } => done = true,
                 ListEvent::Error(e) => {
                     view.error = Some(e);
@@ -546,6 +555,7 @@ impl Workspace {
         }
         if done {
             view.loading = false;
+            view.status = None;
             if let Some(st) = view.staging.take() {
                 if view.error.is_none() {
                     view.all = st;
@@ -642,7 +652,7 @@ impl Workspace {
     pub fn request_sizes(&mut self, dirs: Vec<PathBuf>) {
         let mut auto = Vec::new();
         let mut skip = Vec::new();
-        for d in dirs {
+        for d in dirs.into_iter().filter(|d| !ek_core::virt::is_virtual(d)) {
             let kind = self.drive_kind(&d);
             if self.policy.should_auto(&d, kind) {
                 auto.push(d);
@@ -683,6 +693,9 @@ impl Workspace {
     }
 
     pub fn open_entry(&mut self, e: &Entry, cx: &mut Context<Self>) {
+        if self.open_special(e, cx) {
+            return;
+        }
         if e.is_dir() {
             self.navigate(e.path.to_path_buf(), cx);
         } else {
@@ -924,8 +937,8 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn copy(&mut self, cut: bool) {
-        if is_this_pc(self) {
+    pub fn copy(&mut self, cut: bool, cx: &mut Context<Self>) {
+        if is_this_pc(self) || self.copy_from_archive(cx) {
             return;
         }
         let paths = self.selected_paths();
@@ -959,7 +972,7 @@ impl Workspace {
     }
 
     pub fn delete(&mut self, permanent: bool, cx: &mut Context<Self>) {
-        if is_this_pc(self) {
+        if is_this_pc(self) || self.current_archive().is_some() {
             return;
         }
         let paths = self.selected_paths();
@@ -1034,7 +1047,7 @@ impl Workspace {
     }
 
     pub fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if is_this_pc(self) {
+        if is_this_pc(self) || self.current_archive().is_some() {
             return;
         }
         if self.selected_paths().len() > 1 {
@@ -1274,8 +1287,8 @@ impl Workspace {
     // ---------- action handlers ----------
 
     fn register_actions<E: InteractiveElement>(&self, el: E, cx: &mut Context<Self>) -> E {
-        el.on_action(cx.listener(|ws, _: &Copy, _, _| ws.copy(false)))
-            .on_action(cx.listener(|ws, _: &Cut, _, _| ws.copy(true)))
+        el.on_action(cx.listener(|ws, _: &Copy, _, cx| ws.copy(false, cx)))
+            .on_action(cx.listener(|ws, _: &Cut, _, cx| ws.copy(true, cx)))
             .on_action(cx.listener(|ws, _: &Paste, _, cx| ws.paste(cx)))
             .on_action(cx.listener(|ws, _: &Delete, _, cx| ws.delete(false, cx)))
             .on_action(cx.listener(|ws, _: &DeletePermanent, _, cx| ws.delete(true, cx)))

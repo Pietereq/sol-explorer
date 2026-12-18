@@ -99,7 +99,7 @@ impl Workspace {
         let path = e.path.clone();
         let entry = e.clone();
         let dim = e.hidden || e.system;
-        let size_state = if e.is_dir() && !self.active_view().is_some_and(|v| v.is_this_pc()) {
+        let size_state = if e.is_dir() && !self.active_view().is_some_and(|v| v.is_this_pc()) && !ek_core::virt::is_virtual(&e.path) {
             Some(self.sizes.state(&e.path))
         } else {
             None
@@ -158,7 +158,7 @@ impl Workspace {
                 ColumnKind::Kind if in_results => div()
                     .text_color(t.text_muted)
                     .truncate()
-                    .child(entry.path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+                    .child(self.result_note(&entry))
                     .into_any_element(),
                 ColumnKind::Kind => div().text_color(t.text_muted).truncate().child(kind_text(&entry)).into_any_element(),
             };
@@ -391,7 +391,8 @@ impl Workspace {
             .child(self.render_marquee_layer(&t, cx))
             .child(self.render_zoom_layer(cx))
             .when(loading && count == 0, |d| {
-                d.child(div().absolute().top(px(60.)).w_full().flex().justify_center().text_color(t.text_muted).child("Wczytywanie…"))
+                let msg = self.active_view().and_then(|v| v.status.clone()).unwrap_or_else(|| "Wczytywanie…".into());
+                d.child(div().absolute().top(px(60.)).w_full().flex().justify_center().text_color(t.text_muted).child(msg))
             })
             .font_weight(FontWeight::NORMAL)
             .into_any_element()

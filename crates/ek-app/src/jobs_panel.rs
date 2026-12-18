@@ -346,12 +346,12 @@ impl Workspace {
                 .child(sep())
                 .child(item("m-cut", "Wytnij").on_click(cx.listener(|ws, _, _, cx| {
                     ws.menu = None;
-                    ws.copy(true);
+                    ws.copy(true, cx);
                     cx.notify()
                 })))
                 .child(item("m-copy", "Kopiuj").on_click(cx.listener(|ws, _, _, cx| {
                     ws.menu = None;
-                    ws.copy(false);
+                    ws.copy(false, cx);
                     cx.notify()
                 })));
         }
@@ -377,6 +377,7 @@ impl Workspace {
                         cx.notify()
                     }
                 })))
+                .children(self.render_tool_items(&paths, &t, cx))
                 .child(sep())
                 .child(self.render_tag_row(paths.clone(), &t, cx));
         } else {
