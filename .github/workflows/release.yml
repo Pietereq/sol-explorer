@@ -45,15 +45,34 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: steps.ver.outputs.skip == 'false'
 
+      # Błędy trafiają do podsumowania przebiegu (widać je bez logowania).
       - name: Testy
         if: steps.ver.outputs.skip == 'false'
-        run: cargo test --workspace
+        shell: pwsh
+        run: |
+          cargo test --workspace --color never 2>&1 | Tee-Object -FilePath test.log
+          if ($LASTEXITCODE -ne 0) {
+            "## Testy nie przeszły" >> $env:GITHUB_STEP_SUMMARY
+            '```' >> $env:GITHUB_STEP_SUMMARY
+            Get-Content test.log | Select-String -Pattern '^(error|warning: unused|---- |thread .* panicked|  left|  right|failures:|    [a-z_:]+$)|-->' -Context 0,6 | Select-Object -First 60 | ForEach-Object { $_.ToString() } >> $env:GITHUB_STEP_SUMMARY
+            '```' >> $env:GITHUB_STEP_SUMMARY
+            exit 1
+          }
 
       - name: Budowanie (z adresem aktualizacji)
         if: steps.ver.outputs.skip == 'false'
+        shell: pwsh
         env:
           EK_REPO: ${{ github.repository }}
-        run: cargo build --release -p ek-app
+        run: |
+          cargo build --release -p ek-app --color never 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) {
+            "## Budowanie nie przeszło" >> $env:GITHUB_STEP_SUMMARY
+            '```' >> $env:GITHUB_STEP_SUMMARY
+            Get-Content build.log | Select-String -Pattern '^error|-->' -Context 0,8 | Select-Object -First 60 | ForEach-Object { $_.ToString() } >> $env:GITHUB_STEP_SUMMARY
+            '```' >> $env:GITHUB_STEP_SUMMARY
+            exit 1
+          }
 
       - name: Inno Setup
         if: steps.ver.outputs.skip == 'false'

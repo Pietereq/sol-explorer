@@ -484,11 +484,13 @@ mod tree_tests {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir(d.path().join("b")).unwrap();
         std::fs::create_dir(d.path().join("a")).unwrap();
+        #[cfg(unix)]
         std::fs::create_dir(d.path().join(".ukryty")).unwrap();
         std::fs::write(d.path().join("plik.txt"), b"x").unwrap();
         let mut got: Vec<String> = subfolders(d.path(), false).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         got.sort();
         assert_eq!(got, ["a", "b"]);
-        assert_eq!(subfolders(d.path(), true).len(), 3);
+        #[cfg(unix)]
+        assert_eq!(subfolders(d.path(), true).len(), 3, "a dot folder is hidden on Unix");
     }
 }
