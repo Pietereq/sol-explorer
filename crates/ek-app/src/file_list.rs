@@ -298,10 +298,11 @@ impl Workspace {
         } else {
             let tt = t.clone();
             let lines = rows.as_ref().map_or(count, |r| r.len());
+            let tab = self.active_id();
             uniform_list(
                 "files",
                 lines,
-                cx.processor(move |ws, range: std::ops::Range<usize>, _window, cx| {
+                cx.processor(move |ws, range: std::ops::Range<usize>, _window, cx| ws.with_tab(tab, |ws| {
                     let Some(view) = ws.active_view() else { return Vec::new() };
                     // Grouped: headers between items; `None` marks a header line.
                     let lines: Vec<(usize, Option<(usize, Entry)>)> = match &view.rows {
@@ -338,7 +339,7 @@ impl Workspace {
                             },
                         })
                         .collect()
-                }),
+                })),
             )
             .track_scroll(&scroll)
             .flex_1()

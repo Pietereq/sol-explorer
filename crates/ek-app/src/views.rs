@@ -332,7 +332,8 @@ impl Workspace {
         let state = view.list.clone();
         let tt = t.clone();
         let scale = window.scale_factor();
-        list(state, cx.processor(move |ws, ix: usize, _window, cx| ws.render_line(ix, level, cols, (cw, ch), gap, scale, &tt, cx)))
+        let tab = self.active_id();
+        list(state, cx.processor(move |ws, ix: usize, _window, cx| ws.with_tab(tab, |ws| ws.render_line(ix, level, cols, (cw, ch), gap, scale, &tt, cx))))
             .flex_1()
             .w_full()
             .px(t.sp_half())

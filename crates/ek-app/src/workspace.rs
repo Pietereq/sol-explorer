@@ -119,6 +119,8 @@ pub struct Workspace {
     pub batch: Option<crate::batch_rename::BatchRename>,
     /// Colour tags on files and folders (`labels.toml`).
     pub labels: ek_core::labels::Labels,
+    /// Two panes side by side (see `dual.rs`).
+    pub dual: Option<ek_core::dual::DualPanes>,
     pub menu: Option<ContextMenu>,
     pub dropdown: Option<crate::commandbar::Dropdown>,
     pub system_dark: bool,
@@ -177,6 +179,7 @@ impl Workspace {
             policy: policy_from(&st.settings),
             settings: st.settings,
             themes: st.themes,
+            dual: None,
             labels: ek_core::labels::Labels::load(&st.dir.join("labels.toml")),
             settings_dir: st.dir,
             warnings: st.warnings,
@@ -236,6 +239,18 @@ impl Workspace {
 
     pub fn active_id(&self) -> u64 {
         self.tabs.active_tab().id
+    }
+
+    /// Run `f` as if tab `id` were active (lazy list rows of the pane without focus).
+    pub fn with_tab<R>(&mut self, id: u64, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.tabs.active;
+        if let Some(i) = self.tabs.tabs.iter().position(|t| t.id == id) {
+            self.tabs.active = i;
+        }
+        let r = f(self);
+        // The tab list may have changed inside `f` only through user actions, never here.
+        self.tabs.active = saved.min(self.tabs.tabs.len().saturating_sub(1));
+        r
     }
 
     pub fn active_view(&self) -> Option<&FolderView> {
@@ -1267,6 +1282,9 @@ impl Workspace {
                 ws.close_tab(id, cx)
             }))
             .on_action(cx.listener(|ws, _: &ReopenTab, _, cx| ws.reopen_tab(cx)))
+            .on_action(cx.listener(|ws, _: &ToggleDualPane, _, cx| ws.toggle_dual(cx)))
+            .on_action(cx.listener(|ws, _: &CopyToOther, _, cx| ws.send_to_other_pane(false, cx)))
+            .on_action(cx.listener(|ws, _: &MoveToOther, _, cx| ws.send_to_other_pane(true, cx)))
             .on_action(cx.listener(|ws, _: &DuplicateTab, _, cx| {
                 let id = ws.active_id();
                 ws.duplicate_tab(id, cx)
@@ -1456,7 +1474,10 @@ impl Render for Workspace {
             None => {
                 // Folder or tab change: the list fades in (one opacity on the container, never per row).
                 let list_key = crate::anim::key((self.active_id(), self.current_dir()));
-                let list = div().flex().flex_col().flex_1().min_w_0().h_full().child(self.render_file_list(window, cx));
+                let dual = self.dual.is_some();
+                let list = div().flex().flex_col().flex_1().min_w_0().h_full().child(self.render_lists(window, cx));
+                // Two panes: no fade when focus moves between them.
+                let list_key = if dual { crate::anim::key(0u8) } else { list_key };
                 let pane = self.render_side_pane(&t, window, cx);
                 main.child(self.render_toolbar(window, cx)).child(
                     div()

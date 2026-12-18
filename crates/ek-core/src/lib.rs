@@ -2,6 +2,7 @@
 pub const APP_NAME: &str = "Eksplorator";
 
 pub mod cancel;
+pub mod dual;
 pub mod entry;
 pub mod filter;
 pub mod fmt;

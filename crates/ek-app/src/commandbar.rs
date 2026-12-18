@@ -30,6 +30,7 @@ pub enum DropAction {
     View(ViewLevel),
     ToggleHidden,
     ToggleCheckboxes,
+    ToggleDual,
     Pane(SidePane),
     SelectAll,
     InvertSelection,
@@ -67,6 +68,8 @@ pub struct Shown {
     pub has_closed: bool,
     /// More than one tab is open.
     pub many_tabs: bool,
+    /// Two panes side by side.
+    pub dual: bool,
 }
 
 /// Menu icon for a view level.
@@ -107,6 +110,7 @@ pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group
             v.push(Separator);
             v.push(item("Okienko szczegółów", Some("info"), shown.pane == SidePane::Details, DropAction::Pane(SidePane::Details)));
             v.push(item("Okienko podglądu", Some("panel-right"), shown.pane == SidePane::Preview, DropAction::Pane(SidePane::Preview)));
+            v.push(item("Dwa panele", Some("columns-2"), shown.dual, DropAction::ToggleDual));
             v.push(Separator);
             v.push(Header("Pokaż"));
             v.push(item("Pola wyboru elementów", Some("square-check-big"), shown.checkboxes, DropAction::ToggleCheckboxes));
@@ -173,6 +177,7 @@ impl Workspace {
             DropAction::Group(g) => self.set_group(g, cx),
             DropAction::View(v) => self.set_view(v, cx),
             DropAction::ToggleHidden => self.toggle_hidden(cx),
+            DropAction::ToggleDual => self.toggle_dual(cx),
             DropAction::ToggleCheckboxes => {
                 self.settings.layout.item_checkboxes = !self.settings.layout.item_checkboxes;
                 self.save_settings();
@@ -288,6 +293,7 @@ impl Workspace {
             pane: self.settings.layout.side_pane,
             has_closed: self.tabs.has_closed(),
             many_tabs: self.tabs.tabs.len() > 1,
+            dual: self.dual.is_some(),
         };
         let items = dropdown_items(d.kind, tab.sort, tab.view, tab.group, shown);
         let mut col = div()
@@ -375,7 +381,7 @@ mod tests {
 
     #[test]
     fn view_menu_lists_every_level_and_checks_the_current_one() {
-        let shown = Shown { hidden: true, checkboxes: false, pane: SidePane::Preview, ..Shown::default() };
+        let shown = Shown { hidden: true, checkboxes: false, pane: SidePane::Preview, dual: true, ..Shown::default() };
         let items = dropdown_items(DropdownKind::View, SortSpec::default(), ViewLevel::LargeIcons, GroupBy::None, shown);
         let views: Vec<_> = items
             .iter()
@@ -387,10 +393,10 @@ mod tests {
         assert_eq!(views, ViewLevel::MENU.to_vec(), "Explorer's order, all eight");
         assert_eq!(
             checked(&items),
-            vec![DropAction::View(ViewLevel::LargeIcons), DropAction::Pane(SidePane::Preview), DropAction::ToggleHidden]
+            vec![DropAction::View(ViewLevel::LargeIcons), DropAction::Pane(SidePane::Preview), DropAction::ToggleDual, DropAction::ToggleHidden]
         );
         let all: Vec<_> = items.iter().filter_map(|i| if let DropItem::Item { action, .. } = i { Some(*action) } else { None }).collect();
-        for a in [DropAction::Pane(SidePane::Details), DropAction::Pane(SidePane::Preview), DropAction::ToggleCheckboxes, DropAction::ToggleHidden] {
+        for a in [DropAction::Pane(SidePane::Details), DropAction::Pane(SidePane::Preview), DropAction::ToggleDual, DropAction::ToggleCheckboxes, DropAction::ToggleHidden] {
             assert!(all.contains(&a), "{a:?}");
         }
     }

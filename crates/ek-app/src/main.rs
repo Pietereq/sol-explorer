@@ -5,6 +5,7 @@ mod actions;
 mod anim;
 mod assets;
 mod batch_rename;
+mod dual;
 mod results;
 mod tags;
 mod cli;
