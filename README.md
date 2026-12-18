@@ -44,7 +44,7 @@ i uruchamia ponownie. Ręcznie: Ustawienia → Integracja → Aktualizacje → �
    Zainstalowane kopie zaproponują aktualizację same.
 
 Instalator lokalnie: `cargo build --release -p ek-app`, potem
-`iscc /DAppVersion=0.3.0 /DRepo=login/kometa installer\eksplorator.iss`.
+`iscc /DAppVersion=0.3.0 /DRepo=Pietereq/kometa installer\eksplorator.iss`.
 
 ## Wymagania
 

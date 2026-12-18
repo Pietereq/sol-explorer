@@ -10,7 +10,7 @@
   #define AppVersion "0.0.0"
 #endif
 #ifndef Repo
-  #define Repo "OWNER/kometa"
+  #define Repo "Pietereq/kometa"
 #endif
 #ifndef ExePath
   #define ExePath "..\target\release\eksplorator.exe"
