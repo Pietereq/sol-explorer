@@ -3,7 +3,7 @@ name: Wydanie
 # Nowe wydanie: podbij `version` w Cargo.toml i wyślij na main.
 # Jeśli wydania v<wersja> jeszcze nie ma, workflow zbuduje program i instalator,
 # utworzy tag i opublikuje wydanie. Zainstalowane kopie Sol Explorer znajdą je same.
-# Można też uruchomić ręcznie: Actions → Wydanie → Run workflow.
+# Można też uruchomić ręcznie: Actions → Wydanie → Run workflow (zmiana tego pliku też je uruchamia).
 
 on:
   push:
