@@ -43,6 +43,28 @@ pub fn icon_name(b: B) -> &'static str {
 
 /// Breadcrumb segments: (label, path). First is always "Ten komputer".
 fn crumbs(dir: &std::path::Path) -> Vec<(String, PathBuf)> {
+    use ek_core::virt::Virtual;
+    match Virtual::parse(dir) {
+        None => real_crumbs(dir),
+        Some(Virtual::Archive(file, inner)) => {
+            let mut out = real_crumbs(file.parent().unwrap_or(std::path::Path::new("")));
+            let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            out.push((name, Virtual::Archive(file.clone(), String::new()).to_path()));
+            let mut acc = String::new();
+            for part in inner.split('/').filter(|p| !p.is_empty()) {
+                if !acc.is_empty() {
+                    acc.push('/');
+                }
+                acc.push_str(part);
+                out.push((part.to_string(), Virtual::Archive(file.clone(), acc.clone()).to_path()));
+            }
+            out
+        }
+        Some(v) => vec![(v.label(), dir.to_path_buf())],
+    }
+}
+
+fn real_crumbs(dir: &std::path::Path) -> Vec<(String, PathBuf)> {
     let mut out = vec![("Ten komputer".to_string(), PathBuf::new())];
     let mut acc = PathBuf::new();
     for c in dir.components() {
@@ -258,5 +280,23 @@ mod tests {
         let labels: Vec<&str> = c.iter().map(|x| x.0.as_str()).collect();
         assert_eq!(labels, ["Ten komputer", "C:", "Users", "Pedro"]);
         assert_eq!(c[1].1, Path::new(r"C:\"));
+    }
+
+    #[test]
+    fn crumbs_of_result_lists_and_archives() {
+        use ek_core::labels::TagColor;
+        use ek_core::virt::Virtual;
+        let c = crumbs(&Virtual::Tag(TagColor::Red).to_path());
+        let labels: Vec<&str> = c.iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(labels, ["Tag: Czerwony"]);
+
+        let base = std::env::temp_dir();
+        let zip = base.join("pack.zip");
+        let c = crumbs(&Virtual::Archive(zip.clone(), "docs/img".into()).to_path());
+        let tail: Vec<&str> = c.iter().rev().take(3).map(|x| x.0.as_str()).collect();
+        assert_eq!(tail, ["img", "docs", "pack.zip"]);
+        assert_eq!(c[c.len() - 2].1, Virtual::Archive(zip.clone(), "docs".into()).to_path());
+        assert_eq!(c[c.len() - 3].1, Virtual::Archive(zip, String::new()).to_path());
+        assert_eq!(c[c.len() - 4].1, base, "the folder holding the archive comes before it");
     }
 }

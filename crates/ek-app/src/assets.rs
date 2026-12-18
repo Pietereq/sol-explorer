@@ -123,6 +123,7 @@ mod tests {
             include_str!("sidebar.rs"),
             include_str!("titlebar.rs"),
             include_str!("jobs_panel.rs"),
+            include_str!("tags.rs"),
             include_str!("commandbar.rs"),
             include_str!("settings_view/look.rs"),
             include_str!("settings_view/appearance.rs"),

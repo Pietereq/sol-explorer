@@ -1,5 +1,4 @@
 //! The virtualized file list with configurable columns.
-use crate::icons;
 use crate::theme::{Tokens, tokens};
 use crate::workspace::{ContextMenu, Workspace};
 use ek_core::settings::ColumnKind;
@@ -46,6 +45,7 @@ impl Workspace {
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let sort = self.tabs.active_tab().sort;
+        let in_results = self.in_results();
         div()
             .flex()
             .flex_row()
@@ -77,7 +77,7 @@ impl Workspace {
                     .hover(|s| s.text_color(t.text).bg(t.hover))
                     .when(active, |d| d.text_color(t.text))
                     .when(k == ColumnKind::Size, |d| d.justify_end())
-                    .child(format!("{}{arrow}", column_title(k)))
+                    .child(format!("{}{arrow}", if k == ColumnKind::Kind && in_results { "Lokalizacja" } else { column_title(k) }))
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         let tab = ws.tabs.active_tab_mut();
                         if tab.sort.key == sort_key(k) {
@@ -105,6 +105,7 @@ impl Workspace {
             None
         };
         let checkbox = self.settings.layout.item_checkboxes.then(|| self.item_checkbox(e.path.clone(), selected, "item", t, cx));
+        let in_results = self.in_results();
         let mut name_press = Some({
             let p = e.path.clone();
             cx.listener(move |ws, ev: &MouseDownEvent, _, _| ws.drag_origin = Some((ev.position, p.clone())))
@@ -133,8 +134,9 @@ impl Workspace {
                     .gap(t.sp_half())
                     .min_w_0()
                     .when_some(name_press.take(), |d, f| d.on_mouse_down(MouseButton::Left, f))
-                    .child(icons::icon(&entry, t.row_height * 0.62, t, cx))
+                    .child(self.entry_icon(&entry, t.row_height * 0.62, t, cx))
                     .child(div().truncate().child(entry.name.to_string()))
+                    .children(self.entry_dots(&entry, t))
                     .when(entry.denied, |d| d.child(div().text_color(t.text_muted).child("🔒")))
                     .into_any_element(),
                 ColumnKind::Size => {
@@ -153,6 +155,11 @@ impl Workspace {
                         .into_any_element()
                 }
                 ColumnKind::Modified => div().text_color(t.text_muted).child(modified_text(&entry)).into_any_element(),
+                ColumnKind::Kind if in_results => div()
+                    .text_color(t.text_muted)
+                    .truncate()
+                    .child(entry.path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+                    .into_any_element(),
                 ColumnKind::Kind => div().text_color(t.text_muted).truncate().child(kind_text(&entry)).into_any_element(),
             };
             let cell = cell.child(content);

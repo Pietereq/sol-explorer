@@ -117,6 +117,8 @@ pub struct Workspace {
     pub confirm: Option<Confirm>,
     pub conflict: Option<ConflictAsk>,
     pub batch: Option<crate::batch_rename::BatchRename>,
+    /// Colour tags on files and folders (`labels.toml`).
+    pub labels: ek_core::labels::Labels,
     pub menu: Option<ContextMenu>,
     pub dropdown: Option<crate::commandbar::Dropdown>,
     pub system_dark: bool,
@@ -172,6 +174,7 @@ impl Workspace {
             policy: policy_from(&st.settings),
             settings: st.settings,
             themes: st.themes,
+            labels: ek_core::labels::Labels::load(&st.dir.join("labels.toml")),
             settings_dir: st.dir,
             warnings: st.warnings,
             tabs: Tabs::new(start.clone()),
@@ -234,6 +237,11 @@ impl Workspace {
         self.views.get(&self.active_id())
     }
 
+    /// The active tab shows a result list (tag, search, duplicates…), not a real folder.
+    pub fn in_results(&self) -> bool {
+        self.active_view().is_some_and(|v| ek_core::virt::is_virtual(&v.dir))
+    }
+
     pub fn current_dir(&self) -> PathBuf {
         self.tabs.active_tab().history.current().to_path_buf()
     }
@@ -241,7 +249,7 @@ impl Workspace {
     /// Navigate the active tab to `path` (empty path = "Ten komputer").
     pub fn navigate(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let id = self.active_id();
-        if !path.as_os_str().is_empty() {
+        if !path.as_os_str().is_empty() && !ek_core::virt::is_virtual(&path) {
             self.recent.push(path.clone());
         }
         let tab = self.tabs.active_tab_mut();
@@ -291,6 +299,36 @@ impl Workspace {
         }
         self.tabs.close(id);
         self.views.remove(&id);
+        cx.notify();
+    }
+
+    /// Toggle a colour tag on every given item (all get it, unless all already have it).
+    pub fn toggle_tag(&mut self, paths: &[PathBuf], c: ek_core::labels::TagColor, cx: &mut Context<Self>) {
+        let all_have = paths.iter().all(|p| self.labels.tags(p).contains(&c));
+        for p in paths {
+            if all_have || !self.labels.tags(p).contains(&c) {
+                self.labels.toggle(p, c);
+            }
+        }
+        self.labels_changed(cx);
+    }
+
+    pub fn clear_tags(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        for p in paths {
+            self.labels.clear(p);
+        }
+        self.labels_changed(cx);
+    }
+
+    pub fn labels_changed(&mut self, cx: &mut Context<Self>) {
+        if let Err(e) = self.labels.save(&self.settings_dir.join("labels.toml")) {
+            self.warnings.push(format!("Nie udało się zapisać tagów: {e}"));
+        }
+        // Tag lists that are open show the change right away.
+        let open: Vec<PathBuf> = self.views.values().map(|v| v.dir.clone()).filter(|d| matches!(ek_core::virt::Virtual::parse(d), Some(ek_core::virt::Virtual::Tag(_)))).collect();
+        for d in open {
+            self.reload_dir(&d, cx);
+        }
         cx.notify();
     }
 
@@ -354,6 +392,12 @@ impl Workspace {
             self.refresh_drives(cx);
             return;
         }
+        if ek_core::virt::is_virtual(&dir) {
+            self.views.insert(tab_id, view);
+            self.start_listing(tab_id, dir, false, cx);
+            cx.notify();
+            return;
+        }
         // Live refresh on changes.
         let wc = CancelToken::new();
         view.watch_cancel = Some(wc.clone());
@@ -392,10 +436,16 @@ impl Workspace {
         view.loading = !refresh;
         let (tx, mut rx) = mpsc::unbounded::<ListEvent>();
         let cancel = view.cancel.clone();
+        let virt = ek_core::virt::Virtual::parse(&dir);
+        let inputs = crate::results::Inputs { labels: self.labels.clone() };
         std::thread::spawn(move || {
-            list_dir(&dir, 2048, &cancel, &mut |ev| {
+            let mut send = |ev| {
                 let _ = tx.unbounded_send(ev);
-            })
+            };
+            match virt {
+                Some(v) => crate::results::produce(v, inputs, &cancel, &mut send),
+                None => list_dir(&dir, 2048, &cancel, &mut send),
+            }
         });
         view._task = Some(cx.spawn(async move |this, cx| {
             while let Some(first) = rx.next().await {
@@ -794,9 +844,19 @@ impl Workspace {
     }
 
     fn finish_job(&mut self, id: u64, error: Option<String>, dirs: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let mut done_op = None;
         if let Some(j) = self.job_list.iter_mut().find(|j| j.id == id) {
             j.finished_at = Some(Instant::now());
+            if error.is_none() {
+                done_op = Some(j.op.clone());
+            }
             j.error = error;
+        }
+        // Tags follow renamed / moved items and go away with deleted ones.
+        if let Some(op) = done_op
+            && self.labels.apply_op(&op)
+        {
+            self.labels_changed(cx);
         }
         for d in &dirs {
             self.sizes.invalidate(d);
@@ -848,7 +908,7 @@ impl Workspace {
 
     pub fn paste(&mut self, cx: &mut Context<Self>) {
         let dest = self.current_dir();
-        if dest.as_os_str().is_empty() {
+        if dest.as_os_str().is_empty() || ek_core::virt::is_virtual(&dest) {
             return;
         }
         // GetClipboardData may wait on the source app's delayed rendering.
@@ -906,7 +966,7 @@ impl Workspace {
 
     pub fn new_folder(&mut self, cx: &mut Context<Self>) {
         let dir = self.current_dir();
-        if dir.as_os_str().is_empty() {
+        if dir.as_os_str().is_empty() || ek_core::virt::is_virtual(&dir) {
             return;
         }
         let name = unique_name(&dir, "Nowy folder");
@@ -918,7 +978,7 @@ impl Workspace {
     /// Create an empty "Nowy dokument tekstowy.txt" off the UI thread, then rename it inline.
     pub fn new_text_file(&mut self, cx: &mut Context<Self>) {
         let dir = self.current_dir();
-        if dir.as_os_str().is_empty() {
+        if dir.as_os_str().is_empty() || ek_core::virt::is_virtual(&dir) {
             return;
         }
         let task = cx.background_spawn(async move {

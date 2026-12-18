@@ -53,6 +53,16 @@ impl History {
 
 /// Parent folder; `None` for a drive/filesystem root (the UI shows "This PC").
 pub fn parent(p: &Path) -> Option<PathBuf> {
+    use crate::virt::Virtual;
+    if let Some(v) = Virtual::parse(p) {
+        return match v {
+            Virtual::Archive(f, inner) if inner.is_empty() => f.parent().map(Path::to_path_buf),
+            Virtual::Archive(f, inner) => Some(Virtual::Archive(f, inner.rsplit_once('/').map(|(a, _)| a.to_string()).unwrap_or_default()).to_path()),
+            Virtual::Duplicates(d) | Virtual::Compare(d, _) => Some(d),
+            Virtual::Search(_, d) if !d.as_os_str().is_empty() => Some(d),
+            _ => None,
+        };
+    }
     p.parent().filter(|x| !x.as_os_str().is_empty()).map(Path::to_path_buf)
 }
 
@@ -366,6 +376,18 @@ sort_entries, SortSpec};
         // navigating to the current location does not add a history step
         h.navigate(p("/b"));
         assert_eq!(h.back(), Some(Path::new("/a")));
+    }
+
+    #[test]
+    fn parent_of_virtual_folders() {
+        use crate::virt::Virtual;
+        let zip = std::env::temp_dir().join("a.zip");
+        assert_eq!(parent(&Virtual::Archive(zip.clone(), "x/y".into()).to_path()), Some(Virtual::Archive(zip.clone(), "x".into()).to_path()));
+        assert_eq!(parent(&Virtual::Archive(zip.clone(), "x".into()).to_path()), Some(Virtual::Archive(zip.clone(), String::new()).to_path()));
+        assert_eq!(parent(&Virtual::Archive(zip.clone(), String::new()).to_path()), Some(std::env::temp_dir()));
+        let d = std::env::temp_dir();
+        assert_eq!(parent(&Virtual::Duplicates(d.clone()).to_path()), Some(d), "results go up to the folder they came from");
+        assert_eq!(parent(&Virtual::Tag(crate::labels::TagColor::Red).to_path()), None);
     }
 
     #[test]

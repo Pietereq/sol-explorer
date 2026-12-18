@@ -431,8 +431,9 @@ impl Workspace {
                 .items_center()
                 .gap(t.sp_half())
                 .px(t.sp_half())
-                .child(icons::icon(e, t.row_height * 0.62, t, cx))
-                .child(if renaming { self.rename_box(t) } else { div().min_w_0().truncate().child(name).into_any_element() }),
+                .child(self.entry_icon(e, t.row_height * 0.62, t, cx))
+                .child(if renaming { self.rename_box(t) } else { div().min_w_0().truncate().child(name).into_any_element() })
+                .children(self.entry_dots(e, t)),
             ViewLevel::Content => {
                 let size_text = match size_state {
                     Some(s) => size_state_text(s),
@@ -449,7 +450,7 @@ impl Workspace {
                     .rounded(px(0.))
                     .border_b_1()
                     .border_color(t.border)
-                    .child(icons::icon(e, px(36.), t, cx))
+                    .child(self.entry_icon(e, px(36.), t, cx))
                     .child(
                         div()
                             .flex()
@@ -479,7 +480,7 @@ impl Workspace {
                     .items_center()
                     .gap(t.spacing)
                     .px(t.spacing)
-                    .child(icons::icon(e, px(48.), t, cx))
+                    .child(self.entry_icon(e, px(48.), t, cx))
                     .child(
                         div()
                             .flex()
@@ -497,7 +498,7 @@ impl Workspace {
                 let icon_px = level.grid_icon_px().unwrap_or(64.0);
                 let pic = match icons::thumbnail(e, icon_px, scale, cx) {
                     Some(th) => icons::thumbnail_element(&th, icon_px, scale, t),
-                    None => icons::icon(e, px(icon_px * if e.is_dir() { 0.9 } else { 0.8 }), t, cx),
+                    None => self.entry_icon(e, px(icon_px * if e.is_dir() { 0.9 } else { 0.8 }), t, cx),
                 };
                 base.flex()
                     .flex_col()
@@ -520,8 +521,10 @@ impl Workspace {
                     })
             }
         };
+        let dots = (!matches!(level, ViewLevel::List | ViewLevel::SmallIcons | ViewLevel::Details)).then(|| self.entry_dots(e, t)).flatten();
         let cell = cell
             .child(probe)
+            .when_some(dots, |d, dots| d.child(div().absolute().top(px(5.)).right(px(6.)).child(dots)))
             .when_some(checkbox, |d, cb| d.child(div().absolute().top(px(4.)).left(px(4.)).child(cb)));
         self.item_handlers(cell, e, skipped, true, t, cx).into_any_element()
     }

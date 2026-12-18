@@ -270,7 +270,7 @@ fn theme_file_stem(name: &str) -> String {
 
 /// Writes `contents` to a sibling temp file, flushes it to disk, then renames it over `path`
 /// (atomic on NTFS and POSIX). The temp file is removed if anything fails.
-fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no parent"))?;

@@ -38,6 +38,9 @@ pub fn display_name(p: &Path) -> String {
     if p.as_os_str().is_empty() {
         return "Ten komputer".into();
     }
+    if let Some(v) = ek_core::virt::Virtual::parse(p) {
+        return v.label();
+    }
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
     match name.as_deref() {
         Some("Desktop") => "Pulpit".into(),

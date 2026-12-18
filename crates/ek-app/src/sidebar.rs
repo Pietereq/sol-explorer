@@ -277,6 +277,9 @@ impl Workspace {
                     }
                 }
                 SidebarSection::Drives => {
+                    if !self.labels.is_empty() {
+                        col = col.child(section_title("Tagi", "tag", &t)).children(self.render_tag_places(&t, cx));
+                    }
                     col = col.child(section_title("Dyski", "hard-drive", &t)).children(self.render_drives(&t, cx));
                 }
                 SidebarSection::Recent => {

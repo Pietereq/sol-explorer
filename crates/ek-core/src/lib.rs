@@ -9,6 +9,7 @@ pub mod grid;
 pub mod group;
 pub mod jobs;
 pub mod listing;
+pub mod labels;
 pub mod lru;
 pub mod marquee;
 pub mod preview;
@@ -20,6 +21,7 @@ pub mod sizes;
 pub mod sort;
 pub mod view;
 pub mod viewmode;
+pub mod virt;
 
 pub use cancel::CancelToken;
 pub use entry::{Entry, EntryKind};

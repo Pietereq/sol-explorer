@@ -376,7 +376,9 @@ impl Workspace {
                         ws.compute_sizes_now(p.iter().filter(|d| d.is_dir()).cloned().collect());
                         cx.notify()
                     }
-                })));
+                })))
+                .child(sep())
+                .child(self.render_tag_row(paths.clone(), &t, cx));
         } else {
             col = col
                 .child(item("m-new", "Nowy folder").on_click(cx.listener(|ws, _, _, cx| {

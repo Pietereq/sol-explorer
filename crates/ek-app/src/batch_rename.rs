@@ -116,20 +116,29 @@ impl Workspace {
         let todo = steps(&b.planned);
         let dir = b.items.first().and_then(|i| i.path.parent()).map(PathBuf::from);
         cx.spawn_in(window, async move |this, cx| {
-            let errors = cx
+            let (errors, done) = cx
                 .background_spawn(async move {
-                    let mut errors = Vec::new();
+                    let (mut errors, mut done) = (Vec::new(), Vec::new());
                     for (from, to) in todo {
-                        if let Err(e) = std::fs::rename(&from, &to) {
-                            let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                            errors.push(format!("Nie można zmienić nazwy „{name}”: {e}"));
+                        match std::fs::rename(&from, &to) {
+                            Ok(()) => done.push((from, to)),
+                            Err(e) => {
+                                let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                                errors.push(format!("Nie można zmienić nazwy „{name}”: {e}"));
+                            }
                         }
                     }
-                    errors
+                    (errors, done)
                 })
                 .await;
             let _ = this.update_in(cx, |ws, window, cx| {
                 ws.warnings.extend(errors);
+                if !ws.labels.is_empty() && !done.is_empty() {
+                    for (from, to) in &done {
+                        ws.labels.moved(from, to);
+                    }
+                    ws.labels_changed(cx);
+                }
                 if let Some(d) = &dir {
                     ws.reload_dir(d, cx);
                 }
