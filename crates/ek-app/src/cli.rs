@@ -20,6 +20,13 @@ pub enum StartTarget {
 }
 
 /// What kind of item a path is: Some(true) folder, Some(false) file, None missing.
+/// Passed by the uninstaller: undo the Windows integration (folders, Win+E, autostart).
+pub const UNINSTALL_FLAG: &str = "--uninstall";
+
+pub fn is_uninstall(args: &[String]) -> bool {
+    args.iter().skip(1).any(|a| a.eq_ignore_ascii_case(UNINSTALL_FLAG))
+}
+
 pub fn probe(p: &Path) -> Option<bool> {
     std::fs::metadata(p).ok().map(|m| m.is_dir())
 }
@@ -108,6 +115,13 @@ impl StartTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uninstall_flag_is_recognised_after_the_program_name() {
+        assert!(is_uninstall(&s(&["eksplorator.exe", "--UNINSTALL"])));
+        assert!(!is_uninstall(&s(&["--uninstall"])), "the program name itself doesn't count");
+        assert!(!is_uninstall(&s(&["eksplorator.exe", "C:\\"])));
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

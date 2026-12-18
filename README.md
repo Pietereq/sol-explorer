@@ -1,29 +1,50 @@
-# Eksplorator
+# Kometa ☄ Eksplorator
 
-Lekki, szybki eksplorator plików dla Windows, napisany w Rust z interfejsem w GPUI.
-Inspirowany wyglądem [Arke](https://github.com/Koimsurai/Arke), ale to własny kod: nic nie jest skopiowane
-z Arke (ani kod, ani grafiki). Nazwa „Eksplorator” jest robocza.
+Lekki i bardzo szybki eksplorator plików dla Windows 10/11, w Rust z interfejsem w GPUI.
+Okno nigdy nie czeka na dysk ani sieć, a rozmiary folderów widać tak jak rozmiary plików.
+Wygląd inspirowany [Arke](https://github.com/Koimsurai/Arke), ale to własny kod: nic nie jest skopiowane z Arke.
 
-Główne założenia: okno nigdy nie czeka na dysk ani sieć, rozmiary folderów pokazywane jak rozmiary plików
-i duża swoboda w zmianie wyglądu oraz układu.
+## Pobierz
 
-## Funkcje wersji 1
+Najnowsza wersja jest w zakładce **[Releases](../../releases/latest)**:
 
-- Lista szczegółów z wirtualnym przewijaniem (100 000+ plików bez zacięć), sortowanie naturalne, ikony plików.
-- Karty w pionowym pasku bocznym; sekcje: karty, ulubione, dyski (z zajętością), ostatnie.
-- Pasek ścieżki: klikalne segmenty i tryb wpisywania; wstecz, dalej, w górę.
-- Operacje: kopiuj, wytnij, wklej, usuń do Kosza, usuń trwale (zawsze z potwierdzeniem), zmień nazwę,
-  nowy folder. Operacje idą w tle przez mechanizmy systemowe, z postępem i anulowaniem.
-- Szybki filtr w bieżącym folderze.
-- Rozmiary folderów liczone w tle, najpierw dla widocznych wierszy. Wyjątki (liczone dopiero na kliknięcie):
-  dyski sieciowe, dyski wymienne, katalog główny dysku systemowego; da się to zmienić w ustawieniach.
-  Linki symboliczne i punkty połączenia nie są śledzone; folder bez dostępu daje wynik oznaczony jako
-  częściowy (`≥`).
-- Motywy (wbudowane: Noc, Dzień, Grafit) i edytor wyglądu oraz układu, zmiany widoczne od razu.
-- Skróty klawiszowe do zmiany.
-- Otwieranie plików domyślną aplikacją, pełne menu kontekstowe Windows („Więcej opcji Windows…”).
-- Współpraca z innymi programami: systemowy schowek w obie strony, przeciąganie plików do i z innych
-  aplikacji (pulpit, przeglądarka, Discord, systemowy Eksplorator).
+- `Eksplorator-<wersja>-setup.exe`: instalator. Nie wymaga uprawnień administratora, instaluje do
+  `%LOCALAPPDATA%\Programs\Eksplorator`, dodaje skrót do menu Start i się odinstalowuje
+  (Ustawienia Windows → Aplikacje).
+- `Eksplorator-<wersja>-portable.exe`: sam program, bez instalacji.
+
+**Aktualizacje:** zainstalowany Eksplorator sam sprawdza przy starcie i raz dziennie, czy na GitHubie jest
+nowsza wersja. Jeśli jest, na dole okna pojawia się pasek „Zainstaluj”: program pobiera instalator, aktualizuje się
+i uruchamia ponownie. Ręcznie: Ustawienia → Integracja → Aktualizacje → „Sprawdź teraz”.
+
+## Co potrafi
+
+- **Błyskawiczne wyszukiwanie na wszystkich dyskach** (Ctrl+Shift+F), jak Everything: wyniki w trakcie pisania,
+  filtry `ext:pdf`, `size:>10mb`, `data:tydzień`, `typ:folder`, `*.jpg`; wszystkie wyniki jako karta.
+- **Szybki podgląd** pod spacją (obrazy, tekst, szczegóły).
+- **Karty**: w pasku bocznym lub na dole, Ctrl+Shift+T przywraca zamkniętą, duplikowanie, przeniesienie do nowego okna.
+- **Dwa panele** (Ctrl+Shift+D): Shift+F5 kopiuje, Shift+F6 przenosi do drugiego panelu.
+- **Drzewo folderów** pod dyskami, samo rozwija się do otwartego folderu.
+- **Kolorowe tagi** plików i folderów, z listą w pasku bocznym.
+- **Masowa zmiana nazw** (F2 przy kilku plikach): szablon `{name}` `{n}` `{date}` `{ext}`, znajdź i zamień, podgląd na żywo.
+- **Kolejka kopiowania**: pauza, wznawianie, konflikty raz dla wszystkich, ponowienie, podsumowanie z prędkością,
+  „kto blokuje plik” z zamykaniem programu.
+- **ZIP i 7z jak foldery**: otwieranie plików ze środka, kopiowanie, wypakowywanie.
+- **Duplikaty** (porównanie zawartości) i **porównywanie dwóch folderów**.
+- Rozmiary folderów liczone w tle, widoki jak w Windows (szczegóły, lista, kafelki, ikony), grupowanie,
+  okienko podglądu i szczegółów, zaznaczanie prostokątem i polami wyboru.
+- Motywy i edytor wyglądu oraz układu, skróty do zmiany, pełne menu kontekstowe Windows.
+- Integracja z Windows: foldery i Win+E mogą otwierać Eksplorator zamiast systemowego.
+
+## Nowe wydanie (dla autora)
+
+1. Podbij `version` w `Cargo.toml` (np. `0.3.0`) i zatwierdź zmianę.
+2. `git tag v0.3.0 && git push origin main v0.3.0`
+3. Workflow „Wydanie” zbuduje program i instalator (Inno Setup) i opublikuje je w Releases.
+   Zainstalowane kopie zaproponują aktualizację same.
+
+Instalator lokalnie: `cargo build --release -p ek-app`, potem
+`iscc /DAppVersion=0.3.0 /DRepo=login/kometa installer\eksplorator.iss`.
 
 ## Wymagania
 

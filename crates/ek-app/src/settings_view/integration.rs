@@ -139,6 +139,43 @@ impl SettingsPage {
             t,
         ));
 
+        out.push(heading("Aktualizacje", t));
+        let upd = crate::update_ui::state();
+        out.push(note(format!("Wersja {} · {}", crate::update_ui::CURRENT, crate::update_ui::status_text(&upd)), t));
+        let auto = self.ws.upgrade().is_some_and(|ws| ws.read(cx).settings.check_updates);
+        out.push(
+            checkbox("set-upd-auto", "Sprawdzaj aktualizacje automatycznie (przy starcie i raz dziennie)", auto, t)
+                .on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.check_updates = !s.check_updates)))
+                .into_any_element(),
+        );
+        let checking = matches!(upd, crate::update_ui::UpdateState::Checking | crate::update_ui::UpdateState::Downloading(_));
+        let mut buttons = div().flex().gap(t.spacing);
+        let check = button("set-upd-check", "Sprawdź teraz", t);
+        buttons = buttons.child(if checking {
+            disabled(check).into_any_element()
+        } else {
+            check
+                .on_click(cx.listener(|p, _, _, cx| {
+                    if let Some(ws) = p.ws.upgrade() {
+                        ws.update(cx, |ws, cx| ws.check_updates(cx));
+                    }
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
+        if let crate::update_ui::UpdateState::Available(r) = &upd {
+            buttons = buttons.child(
+                button("set-upd-install", format!("Zainstaluj {}", r.version), t)
+                    .on_click(cx.listener(|p, _, _, cx| {
+                        if let Some(ws) = p.ws.upgrade() {
+                            ws.update(cx, |ws, cx| ws.install_update(cx));
+                        }
+                    }))
+                    .into_any_element(),
+            );
+        }
+        out.push(buttons.into_any_element());
+
         out.push(heading("Wyszukiwanie", t));
         let on = self.ws.upgrade().is_some_and(|ws| ws.read(cx).settings.search_index);
         out.push(

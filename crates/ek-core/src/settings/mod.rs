@@ -62,6 +62,8 @@ pub struct Settings {
     pub confirm_recycle: bool,
     /// Keep an index of all names on the drives for instant search (Ctrl+Shift+F).
     pub search_index: bool,
+    /// Look for a new version on GitHub at start and once a day.
+    pub check_updates: bool,
     pub favorites: Vec<PathBuf>,
     pub layout: Layout,
     pub size_policy: SizePolicySettings,
@@ -76,6 +78,7 @@ impl Default for Settings {
             show_hidden: false,
             confirm_recycle: false,
             search_index: true,
+            check_updates: true,
             favorites: Vec::new(),
             layout: Layout::default(),
             size_policy: SizePolicySettings::default(),
@@ -296,6 +299,13 @@ pub(crate) fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn update_checks_are_on_by_default_also_for_old_files() {
+        assert!(Settings::default().check_updates);
+        let s: Settings = toml::from_str("search_index = false").unwrap();
+        assert!(s.check_updates);
+    }
 
     #[test]
     fn search_index_is_on_by_default_also_for_old_files() {

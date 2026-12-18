@@ -229,6 +229,14 @@ impl Workspace {
         ws.listen_sizes(cx);
         ws.listen_jobs(cx);
         ws.watch_settings(cx);
+        // New version on GitHub: at start, then the check repeats once a day.
+        ws.auto_check_updates(cx);
+        ws._bg.push(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(3600)).await;
+            if this.update(cx, |ws, cx| ws.auto_check_updates(cx)).is_err() {
+                break;
+            }
+        }));
         ws.list_focus.focus(window, cx);
         ws._subs.push(cx.observe_window_appearance(window, |ws, window, cx| {
             // Windows switched light/dark: matters for "jak w systemie" mode.
@@ -1516,6 +1524,7 @@ impl Render for Workspace {
                         ))
                         .children(pane),
                 )
+                    .children(self.render_update_bar(cx))
                     .when(layout.status_bar, |d| d.child(self.render_status(cx)))
             }
         };

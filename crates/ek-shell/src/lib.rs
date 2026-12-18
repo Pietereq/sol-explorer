@@ -28,6 +28,7 @@ pub mod locks;
 pub mod pool;
 pub mod shortcuts;
 pub mod thumbnail;
+pub mod update;
 pub mod win_e_filter;
 pub mod win_e_hook;
 pub mod watch;

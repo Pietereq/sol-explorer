@@ -6,6 +6,7 @@ mod anim;
 mod assets;
 mod archive_ui;
 mod batch_rename;
+mod update_ui;
 mod search_ui;
 mod dual;
 mod results;
@@ -94,6 +95,15 @@ fn is_background(req: &Request) -> bool {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if cli::is_uninstall(&args) {
+        // Uninstaller: give folders and Win+E back to Windows, drop autostart.
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = ek_shell::default_app::set_open_folders(false, &exe);
+            let _ = ek_shell::default_app::set_win_e(false, &exe);
+        }
+        return;
+    }
     // Single instance: a second launch (Win+E, double-clicked folder) hands its
     // arguments to the running Eksplorator, which opens them in a new tab.
     let req = Request::from_env();

@@ -1,0 +1,61 @@
+name: Wydanie
+
+# Nowe wydanie: podbij wersję w Cargo.toml, potem
+#   git tag v0.2.0 && git push origin v0.2.0
+# Workflow zbuduje program i instalator i opublikuje je jako wydanie na GitHubie.
+# Zainstalowane Eksploratory znajdą je same (Ustawienia → Integracja → Aktualizacje).
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Wersja z tagu zgadza się z Cargo.toml
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($tag -ne $cargo) { throw "Tag v$tag nie pasuje do wersji $cargo w Cargo.toml" }
+          "version=$tag" >> $env:GITHUB_OUTPUT
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Testy
+        run: cargo test --workspace
+
+      - name: Budowanie (z adresem aktualizacji)
+        env:
+          EK_REPO: ${{ github.repository }}
+        run: cargo build --release -p ek-app
+
+      - name: Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Instalator
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.ver.outputs.version }}" "/DRepo=${{ github.repository }}" installer\eksplorator.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Copy-Item target\release\eksplorator.exe "installer\Output\Eksplorator-${{ steps.ver.outputs.version }}-portable.exe"
+
+      - name: Wydanie na GitHubie
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Eksplorator ${{ steps.ver.outputs.version }}
+          generate_release_notes: true
+          files: |
+            installer/Output/Eksplorator-${{ steps.ver.outputs.version }}-setup.exe
+            installer/Output/Eksplorator-${{ steps.ver.outputs.version }}-portable.exe

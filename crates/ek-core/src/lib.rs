@@ -26,6 +26,7 @@ pub mod sizes;
 pub mod sort;
 pub mod view;
 pub mod tree;
+pub mod update;
 pub mod viewmode;
 pub mod virt;
 
