@@ -15,6 +15,8 @@ pub const PANE_W: f32 = 300.0;
 #[derive(Default)]
 pub struct PaneState {
     text: Option<(Arc<Path>, Option<Option<String>>)>,
+    /// Space-bar preview over the list.
+    pub quick_look: bool,
 }
 
 impl Workspace {
@@ -57,6 +59,81 @@ impl Workspace {
         })
         .detach();
         None
+    }
+
+    /// The item the quick look shows: the keyboard cursor, else the first selected.
+    fn quick_look_entry(&self) -> Option<Entry> {
+        let v = self.active_view()?;
+        let sel = &self.tabs.active_tab().selection;
+        let p = sel.anchor().map(Path::to_path_buf).or_else(|| sel.paths().first().map(|p| p.to_path_buf()))?;
+        v.position_of(&p).and_then(|i| v.entry(i).cloned())
+    }
+
+    pub(crate) fn toggle_quick_look(&mut self, cx: &mut Context<Self>) {
+        self.pane.quick_look = !self.pane.quick_look && self.quick_look_entry().is_some();
+        cx.notify();
+    }
+
+    pub(crate) fn render_quick_look(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.pane.quick_look {
+            return None;
+        }
+        let Some(e) = self.quick_look_entry() else {
+            self.pane.quick_look = false;
+            return None;
+        };
+        let t = crate::theme::tokens(cx).clone();
+        let scale = window.scale_factor();
+        let vp = window.viewport_size();
+        let box_px = (f32::from(vp.width).min(f32::from(vp.height)) * 0.72).clamp(240.0, 1000.0);
+        let body: AnyElement = if !e.is_dir() && ek_shell::has_thumbnail(&e.ext) {
+            self.big_picture(&e, box_px, scale, &t, cx)
+        } else if !e.is_dir() && preview::is_text_ext(&e.ext) {
+            match self.ensure_text(&e.path, cx) {
+                None => muted("Wczytywanie…".into(), &t),
+                Some(None) => hint("Tego pliku nie da się pokazać jako tekst.", &t),
+                Some(Some(text)) => div()
+                    .id("ql-text")
+                    .w(px(box_px * 1.2))
+                    .h(px(box_px))
+                    .overflow_y_scroll()
+                    .p(t.spacing)
+                    .rounded(t.radius)
+                    .bg(t.bg)
+                    .font_family("Consolas")
+                    .text_size(t.font_size * 0.9)
+                    .child(SharedString::from(text))
+                    .into_any_element(),
+            }
+        } else {
+            self.details_of(&e, scale, &t, cx)
+        };
+        let size = if e.is_dir() { size_state_text(self.sizes.state(&e.path)) } else { format_size(e.size) };
+        let info = format!("{} · {} · {}", kind_label(&e), size, crate::file_list::modified_text(&e));
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(t.spacing)
+            .child(icons::icon(&e, px(20.), &t, cx))
+            .child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).child(e.name.to_string()))
+            .child(
+                crate::modal::link("ql-open", "Otwórz (Enter)", &t)
+                    .on_click(cx.listener(|_, _, w, cx| w.dispatch_action(Box::new(crate::actions::OpenSelected), cx))),
+            )
+            .child(crate::modal::link("ql-close", "×", &t).on_click(cx.listener(|ws, _, _, cx| {
+                ws.pane.quick_look = false;
+                cx.notify()
+            })));
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(t.spacing)
+            .child(head)
+            .child(div().flex().justify_center().child(body))
+            .child(div().text_color(t.text_muted).text_size(t.font_size * 0.9).child(info))
+            .child(div().text_color(t.text_muted).text_size(t.font_size * 0.8).child("Strzałki: następny plik · Spacja lub Esc: zamknij"));
+        let width = px((box_px * 1.25).max(420.0));
+        Some(crate::modal::modal("quick-look", 0, width, &t, content))
     }
 
     pub(crate) fn render_side_pane(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {

@@ -64,7 +64,7 @@ pub(crate) fn icon_bucket(size_px: f32) -> u32 {
 /// Thumbnail bitmap size for a box `box_px` logical pixels big at `scale`.
 pub(crate) fn thumb_bucket(box_px: f32, scale: f32) -> u32 {
     let want = box_px * scale.max(1.0);
-    [96u32, 128, 192, 256, 384, 512].into_iter().find(|&b| b as f32 >= want).unwrap_or(512)
+    [96u32, 128, 192, 256, 384, 512, 768, 1024].into_iter().find(|&b| b as f32 >= want).unwrap_or(1024)
 }
 
 fn to_render_image(i: ek_shell::IconImage) -> Option<Arc<RenderImage>> {
@@ -246,7 +246,8 @@ mod tests {
         assert_eq!(icon_bucket(184.0), 256);
         assert_eq!(thumb_bucket(64.0, 1.0), 96);
         assert_eq!(thumb_bucket(184.0, 2.0), 384);
-        assert_eq!(thumb_bucket(1000.0, 2.0), 512);
+        assert_eq!(thumb_bucket(600.0, 1.0), 768, "quick look gets big previews");
+        assert_eq!(thumb_bucket(1000.0, 2.0), 1024);
     }
 
     #[test]

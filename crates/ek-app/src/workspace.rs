@@ -1253,7 +1253,9 @@ impl Workspace {
             .on_action(cx.listener(|ws, _: &ZoomReset, _, cx| ws.set_view(ek_core::ViewLevel::Details, cx)))
             .on_action(cx.listener(|ws, _: &First, _, cx| ws.move_cursor(-1_000_000, false, cx)))
             .on_action(cx.listener(|ws, _: &Last, _, cx| ws.move_cursor(1_000_000, false, cx)))
+            .on_action(cx.listener(|ws, _: &QuickLook, _, cx| ws.toggle_quick_look(cx)))
             .on_action(cx.listener(|ws, _: &OpenSelected, _, cx| {
+                ws.pane.quick_look = false;
                 let Some(v) = ws.active_view() else { return };
                 let sel = ws.tabs.active_tab().selection.paths();
                 let entries: Vec<Entry> = sel.iter().filter_map(|p| v.position_of(p).and_then(|i| v.entry(i).cloned())).collect();
@@ -1266,6 +1268,11 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|ws, _: &ClearSelection, _, cx| {
+                // Esc first closes the quick look, the next one clears the selection.
+                if std::mem::take(&mut ws.pane.quick_look) {
+                    cx.notify();
+                    return;
+                }
                 ws.tabs.active_tab_mut().selection.clear();
                 ws.menu = None;
                 ws.confirm = None;
@@ -1456,6 +1463,7 @@ impl Render for Workspace {
             .children(self.render_warnings(cx))
             .children(self.render_confirm(cx))
             .children(self.render_conflict(cx))
+            .children(self.render_quick_look(window, cx))
             .children(self.render_menu(window, cx))
             .children(self.render_dropdown(cx));
         if self.settings_open() {
