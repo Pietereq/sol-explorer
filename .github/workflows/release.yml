@@ -50,8 +50,12 @@ jobs:
         if: steps.ver.outputs.skip == 'false'
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
           cargo test --workspace --color never 2>&1 | Tee-Object -FilePath test.log
-          if ($LASTEXITCODE -ne 0) {
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Get-Content test.log | Select-String -Pattern '^error|panicked|^---- |^\s+-->' | Select-Object -First 30 | ForEach-Object { Write-Host "::error::$($_.ToString())" }
             "## Testy nie przeszły" >> $env:GITHUB_STEP_SUMMARY
             '```' >> $env:GITHUB_STEP_SUMMARY
             Get-Content test.log | Select-String -Pattern '^(error|warning: unused|---- |thread .* panicked|  left|  right|failures:|    [a-z_:]+$)|-->' -Context 0,6 | Select-Object -First 60 | ForEach-Object { $_.ToString() } >> $env:GITHUB_STEP_SUMMARY
@@ -65,8 +69,12 @@ jobs:
         env:
           EK_REPO: ${{ github.repository }}
         run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
           cargo build --release -p ek-app --color never 2>&1 | Tee-Object -FilePath build.log
-          if ($LASTEXITCODE -ne 0) {
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Get-Content build.log | Select-String -Pattern '^error' -Context 0,3 | Select-Object -First 10 | ForEach-Object { Write-Host "::error::$($_.ToString() -replace "`r?`n", ' | ')" }
             "## Budowanie nie przeszło" >> $env:GITHUB_STEP_SUMMARY
             '```' >> $env:GITHUB_STEP_SUMMARY
             Get-Content build.log | Select-String -Pattern '^error|-->' -Context 0,8 | Select-Object -First 60 | ForEach-Object { $_.ToString() } >> $env:GITHUB_STEP_SUMMARY
