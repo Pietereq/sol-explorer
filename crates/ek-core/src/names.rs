@@ -101,6 +101,19 @@ fn split_counter(stem: &str) -> Option<(&str, u64)> {
     Some((&inner[..open], n.checked_add(1)?.max(2)))
 }
 
+/// Sources whose name is already taken in `dest` (copy/move conflicts), as
+/// `(source, existing target)`. Moving a file onto itself is not a conflict.
+pub fn conflicts(sources: &[std::path::PathBuf], dest: &std::path::Path) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
+    sources
+        .iter()
+        .filter(|s| s.parent() != Some(dest))
+        .filter_map(|s| {
+            let target = dest.join(s.file_name()?);
+            std::fs::symlink_metadata(&target).is_ok().then(|| (s.clone(), target))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +176,21 @@ mod tests {
         assert_eq!(unique_name(d.path(), "v1.2"), "v1.2 (2)");
         fs::write(d.path().join(".gitignore"), b"").unwrap();
         assert_eq!(unique_name(d.path(), ".gitignore"), ".gitignore (2)");
+    }
+
+    #[test]
+    fn conflicts_lists_taken_names_only() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dst) = (d.path().join("src"), d.path().join("dst"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        for n in ["a.txt", "b.txt"] {
+            std::fs::write(src.join(n), "x").unwrap();
+        }
+        std::fs::write(dst.join("a.txt"), "old").unwrap();
+        let sources = vec![src.join("a.txt"), src.join("b.txt")];
+        assert_eq!(conflicts(&sources, &dst), vec![(src.join("a.txt"), dst.join("a.txt"))]);
+        // Same folder (move onto itself) is no conflict.
+        assert!(conflicts(&[dst.join("a.txt")], &dst).is_empty());
     }
 }

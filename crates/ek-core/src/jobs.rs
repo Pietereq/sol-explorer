@@ -160,7 +160,7 @@ impl FileOpBackend for StdBackend {
 }
 
 fn check(cancel: &CancelToken) -> Result<(), String> {
-    if cancel.is_cancelled() { Err(CANCELLED.into()) } else { Ok(()) }
+    if cancel.checkpoint() { Err(CANCELLED.into()) } else { Ok(()) }
 }
 
 fn need_dest(op: &Op) -> Result<&Path, String> {
@@ -520,6 +520,13 @@ impl JobQueue {
     pub fn cancel(&self, id: u64) {
         if let Some(t) = lock(&self.shared.tokens).get(&id) {
             t.cancel();
+        }
+    }
+
+    /// Pause or resume a job (it stops at its next step, between chunks or files).
+    pub fn set_paused(&self, id: u64, paused: bool) {
+        if let Some(t) = lock(&self.shared.tokens).get(&id) {
+            if paused { t.pause() } else { t.resume() }
         }
     }
 

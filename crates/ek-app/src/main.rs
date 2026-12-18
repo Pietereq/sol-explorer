@@ -13,6 +13,7 @@ mod folder;
 mod icons;
 mod jobs_panel;
 mod marquee;
+mod modal;
 mod pane;
 mod pathbar;
 mod platform;

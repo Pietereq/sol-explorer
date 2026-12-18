@@ -26,7 +26,7 @@ pub use filter::filter_entries;
 pub use fmt::{format_size, size_state_text};
 pub use jobs::{affected_dirs, volume_key, FileOpBackend, JobEvent, JobQueue, Op, OpKind, StdBackend};
 pub use listing::{list_dir, long_path, ListEvent};
-pub use names::{unique_name, validate_name, NameError};
+pub use names::{conflicts, unique_name, validate_name, NameError};
 pub use nav::{parent, History, RecentList, Selection, Tab, Tabs};
 pub use sizes::{DriveKind, Priority, SizeEngine, SizePolicy, SizeState};
 pub use sort::{natural_cmp, sort_entries, SortKey, SortSpec};

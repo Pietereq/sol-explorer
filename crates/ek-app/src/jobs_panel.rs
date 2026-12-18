@@ -75,17 +75,70 @@ impl Workspace {
                 .gap(t.sp_half())
                 .children(self.job_list.iter().map(|j| {
                     let id = j.id;
+                    let running = j.finished_at.is_none();
+                    let failed = j.error.is_some() && !j.cancelled && !running;
                     let frac = match j.total {
                         Some(total) if total > 0 => (j.done as f32 / total as f32).min(1.0),
                         _ if j.finished_at.is_some() => 1.0,
                         _ => 0.0,
                     };
-                    let detail = match (j.total, &j.error) {
-                        (_, Some(e)) => e.clone(),
-                        _ if j.finished_at.is_some() => "Gotowe".into(),
-                        (Some(total), _) => format!("{} z {} · {}", format_size(j.done), format_size(total), j.current),
-                        (None, _) => j.current.clone(),
+                    let detail = match (j.total, &j.error, j.finished_at) {
+                        (_, Some(e), _) => e.clone(),
+                        (_, None, Some(end)) => job_summary(j.done, end.duration_since(j.started_at)),
+                        _ if j.paused => format!("Wstrzymano · {} · {}", format_size(j.done), j.current),
+                        (Some(total), _, _) => format!("{} z {} · {}", format_size(j.done), format_size(total), j.current),
+                        (None, _, _) => j.current.clone(),
                     };
+                    let head = div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(div().flex_1().truncate().child(j.label.clone()))
+                        .when(running, |d| {
+                            d.child(
+                                crate::modal::link(SharedString::from(format!("job-pause-{id}")), if j.paused { "Wznów" } else { "Pauza" }, &t)
+                                    .on_click(cx.listener(move |ws, _, _, cx| ws.toggle_pause(id, cx))),
+                            )
+                            .child(
+                                crate::modal::link(SharedString::from(format!("job-cancel-{id}")), "Anuluj", &t)
+                                    .on_click(cx.listener(move |ws, _, _, cx| {
+                                        ws.jobs.set_paused(id, false);
+                                        ws.jobs.cancel(id);
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .when(failed, |d| {
+                            d.child(
+                                crate::modal::link(SharedString::from(format!("job-retry-{id}")), "Spróbuj ponownie", &t)
+                                    .on_click(cx.listener(move |ws, _, _, cx| ws.retry_job(id, cx))),
+                            )
+                            .child(
+                                crate::modal::link(SharedString::from(format!("job-dismiss-{id}")), "×", &t)
+                                    .on_click(cx.listener(move |ws, _, _, cx| ws.dismiss_job(id, cx))),
+                            )
+                        });
+                    // Programs holding the files: name them and offer to close them.
+                    let lockers = failed.then(|| {
+                        div().flex().flex_col().gap(px(4.)).children(j.lockers.iter().map(|l| {
+                            let pid = l.pid;
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .text_size(t.font_size * 0.9)
+                                .child(crate::assets::icon("lock", px(13.), t.danger))
+                                .child(div().flex_1().truncate().child(format!("Używa: {}", l.name)))
+                                .child(
+                                    crate::modal::link(SharedString::from(format!("job-close-{id}-{pid}")), "Zamknij", &t)
+                                        .on_click(cx.listener(move |ws, _, _, cx| ws.close_locker(id, pid, false, cx))),
+                                )
+                                .child(
+                                    crate::modal::link(SharedString::from(format!("job-kill-{id}-{pid}")), "Zakończ siłą", &t)
+                                        .on_click(cx.listener(move |ws, _, _, cx| ws.close_locker(id, pid, true, cx))),
+                                )
+                        }))
+                    });
                     div()
                         .p(t.spacing)
                         .rounded(t.radius)
@@ -95,29 +148,16 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .gap(t.sp_half())
-                        .child(
-                            div()
-                                .flex()
-                                .justify_between()
-                                .child(j.label.clone())
-                                .when(j.finished_at.is_none(), |d| {
-                                    d.child(
-                                        div()
-                                            .id(SharedString::from(format!("job-cancel-{id}")))
-                                            .px_1()
-                                            .rounded(t.radius / 2.)
-                                            .cursor_pointer()
-                                            .text_color(t.text_muted)
-                                            .hover(|s| s.bg(t.hover).text_color(t.text))
-                                            .child("Anuluj")
-                                            .on_click(cx.listener(move |ws, _, _, _| ws.jobs.cancel(id))),
-                                    )
-                                }),
-                        )
+                        .child(head)
                         .child(div().h(px(4.)).w_full().rounded_full().bg(t.border).child(
-                            div().h_full().w(relative(frac)).rounded_full().bg(if j.error.is_some() { t.danger } else { t.accent }),
+                            div()
+                                .h_full()
+                                .w(relative(frac))
+                                .rounded_full()
+                                .bg(if failed { t.danger } else if j.paused { t.text_muted } else { t.accent }),
                         ))
-                        .child(div().text_size(t.font_size * 0.85).text_color(t.text_muted).truncate().child(detail))
+                        .child(div().text_size(t.font_size * 0.85).text_color(t.text_muted).when(!failed, |d| d.truncate()).child(detail))
+                        .children(lockers)
                 }));
         // Slides up from the bottom edge when the first job appears.
         Some(anim::enter(panel, anim::id("jobs-panel", 0), &t, anim::PANEL, move |d, v| {
@@ -161,6 +201,43 @@ impl Workspace {
         Some(anim::enter(toast, anim::id("warn-toast", toast_key), &t, anim::TOAST, move |d, v| {
             d.top(top - px(anim::remaining(v, 16.))).opacity(anim::fade(v, 0.))
         }))
+    }
+
+    /// "N items already exist here" — one answer for all of them.
+    pub fn render_conflict(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::modal::{Btn, actions, button, modal, title};
+        use crate::workspace::ConflictChoice as C;
+        let c = self.conflict.as_ref()?;
+        let t = tokens(cx).clone();
+        let n = c.conflicts.len();
+        let dest = c.op.dest.as_deref().map(crate::platform::display_name).unwrap_or_default();
+        let names: Vec<String> = c.conflicts.iter().take(6).filter_map(|(s, _)| s.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
+        let more = n.saturating_sub(names.len());
+        let pick = |id: &'static str, label: &'static str, kind: Btn, choice: C| {
+            button(id, label, kind, &t).on_click(cx.listener(move |ws, _, _, cx| ws.resolve_conflict(choice, cx)))
+        };
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(t.spacing)
+            .child(title(format!("{n} {} już istnieje w „{dest}”", crate::workspace::elements(n)), &t))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .text_color(t.text_muted)
+                    .children(names.into_iter().map(|n| div().truncate().child(format!("• {n}"))))
+                    .when(more > 0, |d| d.child(format!("…i {more} więcej"))),
+            )
+            .child(div().text_size(t.font_size * 0.9).text_color(t.text_muted).child("„Zastąp” przenosi stare pliki do Kosza, więc można je odzyskać."))
+            .child(
+                actions()
+                    .child(pick("conf-cancel", "Anuluj", Btn::Plain, C::Cancel))
+                    .child(pick("conf-both", "Zachowaj oba", Btn::Plain, C::KeepBoth))
+                    .child(pick("conf-skip", "Pomiń", Btn::Plain, C::Skip))
+                    .child(pick("conf-replace", "Zastąp", Btn::Primary, C::Replace)),
+            );
+        Some(modal("conflict", anim::key(n), px(460.), &t, body))
     }
 
     pub fn render_confirm(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -336,5 +413,32 @@ impl Workspace {
             d.mt(px(-anim::remaining(v, 6.))).opacity(anim::fade(v, 0.))
         });
         Some(deferred(anchored().position(pos).snap_to_window_with_margin(px(8.)).child(col)).with_priority(1).into_any_element())
+    }
+}
+
+/// "Skopiowano 1,2 GB w 8 s (150 MB/s)" style summary of a finished job.
+pub fn job_summary(bytes: u64, took: std::time::Duration) -> String {
+    let secs = took.as_secs_f64();
+    let time = if secs < 1.0 { "mniej niż sekundę".to_string() } else if secs < 90.0 { format!("{:.0} s", secs) } else { format!("{:.0} min", secs / 60.0) };
+    if bytes == 0 {
+        return format!("Gotowe w {time}");
+    }
+    let speed = if secs >= 0.5 { format!(" ({}/s)", format_size((bytes as f64 / secs) as u64)) } else { String::new() };
+    format!("Gotowe: {} w {time}{speed}", format_size(bytes))
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::job_summary;
+    use std::time::Duration;
+
+    #[test]
+    fn summary_shows_size_time_and_speed() {
+        let s = job_summary(1_000_000_000, Duration::from_secs(10));
+        assert!(s.starts_with("Gotowe: "), "{s}");
+        assert!(s.contains("w 10 s"), "{s}");
+        assert!(s.contains("/s)"), "{s}");
+        assert_eq!(job_summary(0, Duration::from_millis(300)), "Gotowe w mniej niż sekundę");
+        assert!(!job_summary(5, Duration::from_millis(100)).contains("/s"), "no speed for instant jobs");
     }
 }

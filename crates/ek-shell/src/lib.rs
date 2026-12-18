@@ -24,6 +24,7 @@ pub mod fileop;
 pub mod icons;
 pub mod instance;
 pub mod open;
+pub mod locks;
 pub mod pool;
 pub mod shortcuts;
 pub mod thumbnail;

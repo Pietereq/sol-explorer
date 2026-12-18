@@ -209,7 +209,8 @@ mod win {
 
     impl SinkState {
         fn check(&self) -> windows::core::Result<()> {
-            if self.cancel.is_cancelled() {
+            // Blocks here while the job is paused: the shell waits for this callback.
+            if self.cancel.checkpoint() {
                 Err(E_ABORT.into())
             } else {
                 Ok(())

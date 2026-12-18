@@ -52,6 +52,31 @@ pub struct JobInfo {
     pub current: String,
     pub finished_at: Option<Instant>,
     pub error: Option<String>,
+    /// The operation, kept so a failed job can be retried.
+    pub op: Op,
+    pub started_at: Instant,
+    pub paused: bool,
+    /// Programs holding the files open (looked up after a failure).
+    pub lockers: Vec<ek_shell::locks::Locker>,
+    pub cancelled: bool,
+}
+
+/// Names already taken at the destination: asked once for all of them.
+pub struct ConflictAsk {
+    pub op: Op,
+    pub label: String,
+    pub conflicts: Vec<(PathBuf, PathBuf)>,
+}
+
+/// How long a finished job's summary stays on screen.
+pub const JOB_SUMMARY_FOR: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConflictChoice {
+    Replace,
+    Skip,
+    KeepBoth,
+    Cancel,
 }
 
 pub struct Confirm {
@@ -90,6 +115,7 @@ pub struct Workspace {
     /// (tab, item) to select once that tab's listing is done (command line `file` / `/select,`).
     pending_select: Option<(u64, PathBuf)>,
     pub confirm: Option<Confirm>,
+    pub conflict: Option<ConflictAsk>,
     pub menu: Option<ContextMenu>,
     pub dropdown: Option<crate::commandbar::Dropdown>,
     pub system_dark: bool,
@@ -164,6 +190,7 @@ impl Workspace {
             pending_rename: None,
             pending_select: None,
             confirm: None,
+            conflict: None,
             menu: None,
             dropdown: None,
             system_dark: crate::theme::is_dark(window.appearance()),
@@ -608,8 +635,23 @@ impl Workspace {
 
     // ---------- file operations ----------
 
+    /// Start a file operation. Copies and moves whose names are taken at the
+    /// destination ask first (once for all of them).
     pub fn submit(&mut self, op: Op, label: String) {
-        let id = self.jobs.submit(op);
+        if matches!(op.kind, OpKind::Copy | OpKind::Move) {
+            if let Some(dest) = op.dest.as_deref() {
+                let conflicts = ek_core::conflicts(&op.sources, dest);
+                if !conflicts.is_empty() {
+                    self.conflict = Some(ConflictAsk { op, label, conflicts });
+                    return;
+                }
+            }
+        }
+        self.submit_now(op, label);
+    }
+
+    pub fn submit_now(&mut self, op: Op, label: String) {
+        let id = self.jobs.submit(op.clone());
         self.job_list.push(JobInfo {
             id,
             label,
@@ -618,7 +660,87 @@ impl Workspace {
             current: String::new(),
             finished_at: None,
             error: None,
+            op,
+            started_at: Instant::now(),
+            paused: false,
+            lockers: Vec::new(),
+            cancelled: false,
         });
+    }
+
+    /// The user's answer to the conflict dialog.
+    pub fn resolve_conflict(&mut self, choice: ConflictChoice, cx: &mut Context<Self>) {
+        let Some(ask) = self.conflict.take() else { return };
+        match choice {
+            ConflictChoice::Cancel => {}
+            ConflictChoice::KeepBoth => self.submit_now(ask.op, ask.label),
+            ConflictChoice::Skip => {
+                let mut op = ask.op;
+                op.sources.retain(|s| !ask.conflicts.iter().any(|(c, _)| c == s));
+                if !op.sources.is_empty() {
+                    self.submit_now(op, ask.label);
+                }
+            }
+            ConflictChoice::Replace => {
+                // Old files go to the Recycle Bin first (same destination volume =
+                // same worker, so they run in this order).
+                let old: Vec<PathBuf> = ask.conflicts.iter().map(|(_, t)| t.clone()).collect();
+                let n = old.len();
+                self.submit_now(Op { kind: OpKind::Recycle, sources: old, dest: None }, format!("Do Kosza: {n} {}", elements(n)));
+                self.submit_now(ask.op, ask.label);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn retry_job(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(i) = self.job_list.iter().position(|j| j.id == id) else { return };
+        let j = self.job_list.remove(i);
+        self.submit(j.op, j.label);
+        cx.notify();
+    }
+
+    pub fn toggle_pause(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(j) = self.job_list.iter_mut().find(|j| j.id == id) {
+            j.paused = !j.paused;
+            self.jobs.set_paused(id, j.paused);
+        }
+        cx.notify();
+    }
+
+    pub fn dismiss_job(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.job_list.retain(|j| j.id != id);
+        cx.notify();
+    }
+
+    /// Ask a program that holds files open to close (or end it), then retry.
+    pub fn close_locker(&mut self, job: u64, pid: u32, force: bool, cx: &mut Context<Self>) {
+        let r = if force { ek_shell::locks::kill_program(pid) } else { ek_shell::locks::close_program(pid) };
+        if let Err(e) = r {
+            self.warnings.push(e);
+        }
+        // Give it a moment to let go of the files, then look again.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(1200)).await;
+            let _ = this.update(cx, |ws, cx| ws.look_for_lockers(job, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn look_for_lockers(&mut self, job: u64, cx: &mut Context<Self>) {
+        let Some(j) = self.job_list.iter().find(|j| j.id == job) else { return };
+        let paths = j.op.sources.clone();
+        cx.spawn(async move |this, cx| {
+            let lockers = cx.background_spawn(async move { ek_shell::locks::who_locks(&paths) }).await;
+            let _ = this.update(cx, |ws, cx| {
+                if let Some(j) = ws.job_list.iter_mut().find(|j| j.id == job) {
+                    j.lockers = lockers;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn listen_jobs(&mut self, cx: &mut Context<Self>) {
@@ -656,10 +778,15 @@ impl Workspace {
             }
             JobEvent::Finished { id, affected_dirs } => self.finish_job(id, None, affected_dirs, cx),
             JobEvent::Failed { id, error, affected_dirs } => {
-                self.warnings.push(error.clone());
-                self.finish_job(id, Some(error), affected_dirs, cx)
+                self.finish_job(id, Some(error), affected_dirs, cx);
+                self.look_for_lockers(id, cx);
             }
-            JobEvent::Cancelled { id } => self.finish_job(id, Some("Anulowano".into()), vec![], cx),
+            JobEvent::Cancelled { id } => {
+                if let Some(j) = self.job_list.iter_mut().find(|j| j.id == id) {
+                    j.cancelled = true;
+                }
+                self.finish_job(id, Some("Anulowano".into()), vec![], cx)
+            }
         }
         cx.notify();
     }
@@ -673,12 +800,17 @@ impl Workspace {
             self.sizes.invalidate(d);
             self.reload_dir(d, cx);
         }
-        // Hide finished jobs after 2 s.
+        // Finished jobs show their summary for a few seconds; failed ones stay until
+        // dismissed or retried (cancelled ones go quickly).
         self._bg.retain(|t| !t.is_ready());
         self._bg.push(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(2100)).await;
+            cx.background_executor().timer(JOB_SUMMARY_FOR + Duration::from_millis(100)).await;
             let _ = this.update(cx, |ws, cx| {
-                ws.job_list.retain(|j| j.finished_at.is_none_or(|t| t.elapsed() < Duration::from_secs(2) || j.error.is_some() && t.elapsed() < Duration::from_secs(6)));
+                ws.job_list.retain(|j| match (j.finished_at, &j.error) {
+                    (None, _) => true,
+                    (Some(_), Some(_)) if !j.cancelled => true,
+                    (Some(t), _) => t.elapsed() < JOB_SUMMARY_FOR,
+                });
                 cx.notify();
             });
         }));
@@ -1323,6 +1455,7 @@ impl Render for Workspace {
             .children(self.render_jobs(cx))
             .children(self.render_warnings(cx))
             .children(self.render_confirm(cx))
+            .children(self.render_conflict(cx))
             .children(self.render_menu(window, cx))
             .children(self.render_dropdown(cx));
         if self.settings_open() {
