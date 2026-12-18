@@ -139,7 +139,10 @@ pub struct Workspace {
     /// Details / preview pane state (see `pane.rs`).
     pub pane: crate::pane::PaneState,
     _subs: Vec<Subscription>,
-    _bg: Vec<Task<()>>,
+    pub(crate) _bg: Vec<Task<()>>,
+    /// Sidebar folder tree and the folders it is listing right now.
+    pub tree: ek_core::tree::FolderTree,
+    pub tree_loading: std::collections::HashSet<PathBuf>,
 }
 
 impl Workspace {
@@ -210,6 +213,8 @@ impl Workspace {
             pane: Default::default(),
             _subs: subs,
             _bg: Vec::new(),
+            tree: Default::default(),
+            tree_loading: Default::default(),
         };
         let id = ws.tabs.active_tab().id;
         ws.pending_select = select.map(|p| (id, p));
@@ -481,6 +486,8 @@ impl Workspace {
 
     /// Reload every open tab showing `dir`, keeping the current list (and scroll) until done.
     pub fn reload_dir(&mut self, dir: &Path, cx: &mut Context<Self>) {
+        // Its subfolders may have changed: the tree lists it again when shown.
+        self.tree.invalidate(dir);
         let ids: Vec<u64> = self.views.iter().filter(|(_, v)| v.dir == dir).map(|(id, _)| *id).collect();
         for id in ids {
             if dir.as_os_str().is_empty() {

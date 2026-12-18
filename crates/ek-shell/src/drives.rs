@@ -67,7 +67,8 @@ pub fn drives() -> Vec<Drive> {
     }
     #[cfg(not(windows))]
     {
-        Vec::new()
+        // Dev builds elsewhere: one "drive" for the root, so the sidebar tree works.
+        vec![Drive { root: std::path::PathBuf::from("/"), label: "System plików".into(), kind: DriveKind::Fixed, total: 0, free: 0 }]
     }
 }
 

@@ -210,6 +210,9 @@ impl Workspace {
             };
             let path = d.root.clone();
             let drop_path = d.root.clone();
+            let tree_on = self.settings.layout.folder_tree;
+            let expanded = tree_on && self.tree.is_expanded(&d.root);
+            let toggle = d.root.clone();
             let el = div()
                     .id(SharedString::from(format!("drive-{i}")))
                     .mx(t.sp_half())
@@ -221,6 +224,26 @@ impl Workspace {
                     .cursor_pointer()
                     .when(self.current_dir() == path, |d| d.bg(t.selection))
                     .hover(|s| s.bg(t.hover))
+                    .when(tree_on, |el| {
+                        el.ml(-px(6.)).child(
+                            div()
+                                .id(SharedString::from(format!("drive-chev-{i}")))
+                                .mt(px(2.))
+                                .size(px(16.))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .rounded(t.radius / 2.)
+                                .hover(|s| s.bg(t.hover))
+                                .child(icon(if expanded { "chevron-down" } else { "chevron-right" }, px(12.), t.text_muted))
+                                .on_click(cx.listener(move |ws, _, _, cx| {
+                                    ws.tree.toggle(&toggle);
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .child(div().pt(px(2.)).child(icon(ic, px(16.), t.text_muted)))
                     .child(
                         div()
@@ -244,12 +267,18 @@ impl Workspace {
                     )
                     .on_click(cx.listener(move |ws, _, _, cx| ws.navigate(path.clone(), cx)));
             out.push(self.drop_target(el, drop_path, t, cx).into_any_element());
+            if expanded {
+                out.extend(self.tree_rows(&d.root, t, cx));
+            }
         }
         out
     }
 
     pub fn render_sidebar(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
+        if self.settings.layout.folder_tree {
+            self.update_tree(cx);
+        }
         let card = self.settings.appearance.content_style == ek_core::settings::ContentStyle::Card;
         let mut col = div()
             .id("sidebar-scroll")
@@ -345,5 +374,121 @@ impl Workspace {
             };
         }
         side
+    }
+}
+
+// ---------- folder tree under the drives ----------
+
+impl Workspace {
+    /// Follow the current folder and list whatever the open branches still need.
+    fn update_tree(&mut self, cx: &mut Context<Self>) {
+        let cur = self.current_dir();
+        let follow = if ek_core::virt::is_virtual(&cur) { PathBuf::new() } else { cur };
+        self.tree.reveal(Path::new(""), &follow);
+        let roots: Vec<PathBuf> = self.drives.iter().map(|d| d.root.clone()).filter(|r| self.tree.is_expanded(r)).collect();
+        let show_hidden = self.settings.show_hidden;
+        for r in roots {
+            for dir in self.tree.needs_load(&r) {
+                if !self.tree_loading.insert(dir.clone()) {
+                    continue;
+                }
+                let task = cx.background_spawn({
+                    let dir = dir.clone();
+                    async move { subfolders(&dir, show_hidden) }
+                });
+                self._bg.push(cx.spawn(async move |this, cx| {
+                    let kids = task.await;
+                    let _ = this.update(cx, |ws, cx| {
+                        ws.tree_loading.remove(&dir);
+                        ws.tree.set_children(&dir, kids);
+                        cx.notify();
+                    });
+                }));
+            }
+        }
+    }
+
+    fn tree_rows(&self, root: &Path, t: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let current = self.current_dir();
+        let mut out = Vec::new();
+        if self.tree_loading.contains(root) && self.tree.rows(root).is_empty() {
+            return out;
+        }
+        for (i, r) in self.tree.rows(root).into_iter().enumerate() {
+            let active = current == r.path;
+            let name = r.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let (ic, color) = folder_look(&r.path, t);
+            let tag = self.labels.tags(&r.path).first().map(|c| crate::tags::tag_color(*c));
+            let toggle = r.path.clone();
+            let nav = r.path.clone();
+            let mid = r.path.clone();
+            let chevron = div()
+                .id(SharedString::from(format!("tree-chev-{}-{i}", root.display())))
+                .size(px(16.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(t.radius / 2.)
+                .when(!r.leaf, |d| {
+                    d.hover(|s| s.bg(t.hover))
+                        .child(icon(if r.expanded { "chevron-down" } else { "chevron-right" }, px(12.), t.text_muted))
+                        .on_click(cx.listener(move |ws, _, _, cx| {
+                            ws.tree.toggle(&toggle);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }))
+                });
+            let el = div()
+                .id(SharedString::from(format!("tree-{}-{i}", root.display())))
+                .mx(t.sp_half())
+                .pl(t.spacing + px(14. * (r.depth + 1) as f32))
+                .pr(t.spacing)
+                .h(t.row_height * 0.9)
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(t.radius)
+                .cursor_pointer()
+                .when(active, |d| d.bg(t.selection))
+                .when(!active, |d| d.hover(|s| s.bg(t.hover)))
+                .child(chevron)
+                .child(icon(ic, px(15.), tag.unwrap_or(color)))
+                .child(div().flex_1().truncate().ml(px(2.)).child(name))
+                .on_click(cx.listener(move |ws, _, _, cx| ws.navigate(nav.clone(), cx)))
+                .on_mouse_down(MouseButton::Middle, cx.listener(move |ws, _, _, cx| ws.open_tab(mid.clone(), cx)));
+            out.push(self.drop_target(el, r.path, t, cx).into_any_element());
+        }
+        out
+    }
+}
+
+/// Subfolders of `dir` (no links, hidden ones only when shown), for the tree.
+fn subfolders(dir: &Path, show_hidden: bool) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let cancel = ek_core::CancelToken::new();
+    ek_core::list_dir(dir, 4096, &cancel, &mut |ev| {
+        if let ek_core::ListEvent::Batch(b) = ev {
+            out.extend(b.into_iter().filter(|e| e.is_dir() && (show_hidden || !(e.hidden || e.system))).map(|e| e.path.to_path_buf()));
+        }
+    });
+    out
+}
+
+#[cfg(test)]
+mod tree_tests {
+    use super::subfolders;
+
+    #[test]
+    fn subfolders_lists_only_visible_folders() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("b")).unwrap();
+        std::fs::create_dir(d.path().join("a")).unwrap();
+        std::fs::create_dir(d.path().join(".ukryty")).unwrap();
+        std::fs::write(d.path().join("plik.txt"), b"x").unwrap();
+        let mut got: Vec<String> = subfolders(d.path(), false).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        got.sort();
+        assert_eq!(got, ["a", "b"]);
+        assert_eq!(subfolders(d.path(), true).len(), 3);
     }
 }

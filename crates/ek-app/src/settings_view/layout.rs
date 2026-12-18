@@ -149,6 +149,13 @@ impl SettingsPage {
         );
         out.push(note("Sekcje (np. „Ostatnie”) wyłączysz i ułożysz poniżej.", t));
 
+        out.push(
+            checkbox("set-folder-tree", "Drzewo folderów pod dyskami", l.folder_tree, t)
+                .on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.folder_tree = !s.layout.folder_tree)))
+                .into_any_element(),
+        );
+        out.push(note("Drzewo samo rozwija się do otwartego folderu i zwija, gdy z niego wyjdziesz. Gałęzie rozwinięte strzałką zostają otwarte.", t));
+
         out.push(heading("Sekcje panelu bocznego", t));
         let secs = rows(&l.sidebar_sections, &SidebarSection::ALL);
         let n_shown = l.sidebar_sections.len();

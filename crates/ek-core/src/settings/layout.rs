@@ -168,6 +168,8 @@ pub struct Layout {
     pub animations: bool,
     /// Check boxes on items for selecting with the mouse alone.
     pub item_checkboxes: bool,
+    /// Folder tree under each drive in the sidebar, following the current folder.
+    pub folder_tree: bool,
     /// Pane on the right of the list (Explorer's details / preview pane).
     pub side_pane: SidePane,
     pub sidebar_visible: bool,
@@ -195,6 +197,7 @@ impl Default for Layout {
             default_group: Default::default(),
             animations: true,
             item_checkboxes: false,
+            folder_tree: true,
             side_pane: SidePane::None,
             sidebar_visible: true,
             sidebar_side: Side::Left,
@@ -293,6 +296,15 @@ mod tests {
         assert_eq!(SidePane::Details.toggled(SidePane::Details), SidePane::None, "picking the open pane closes it");
         assert_eq!(SidePane::Details.toggled(SidePane::Preview), SidePane::Preview);
         assert_eq!(SidePane::None.toggled(SidePane::Details), SidePane::Details);
+    }
+
+    #[test]
+    fn folder_tree_on_by_default_also_for_old_files() {
+        assert!(Layout::default().folder_tree);
+        let l: Layout = toml::from_str("item_checkboxes = true").unwrap();
+        assert!(l.folder_tree);
+        let l: Layout = toml::from_str("folder_tree = false").unwrap();
+        assert!(!l.folder_tree);
     }
 
     #[test]

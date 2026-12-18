@@ -1151,6 +1151,7 @@ dependencies = [
  "image",
  "raw-window-handle",
  "smallvec",
+ "tempfile",
  "unicode-segmentation",
 ]
 

@@ -20,6 +20,7 @@ pub mod settings;
 pub mod sizes;
 pub mod sort;
 pub mod view;
+pub mod tree;
 pub mod viewmode;
 pub mod virt;
 
