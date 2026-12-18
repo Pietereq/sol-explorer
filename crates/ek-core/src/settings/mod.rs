@@ -60,6 +60,8 @@ pub struct Settings {
     pub show_hidden: bool,
     /// Ask before moving to the Recycle Bin. Permanent delete always asks, regardless.
     pub confirm_recycle: bool,
+    /// Keep an index of all names on the drives for instant search (Ctrl+Shift+F).
+    pub search_index: bool,
     pub favorites: Vec<PathBuf>,
     pub layout: Layout,
     pub size_policy: SizePolicySettings,
@@ -73,6 +75,7 @@ impl Default for Settings {
             theme: theme::DEFAULT_THEME.to_string(),
             show_hidden: false,
             confirm_recycle: false,
+            search_index: true,
             favorites: Vec::new(),
             layout: Layout::default(),
             size_policy: SizePolicySettings::default(),
@@ -293,6 +296,16 @@ pub(crate) fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn search_index_is_on_by_default_also_for_old_files() {
+        assert!(Settings::default().search_index);
+        let s: Settings = toml::from_str("theme = \"x\"").unwrap();
+        assert!(s.search_index);
+        let s: Settings = toml::from_str("search_index = false").unwrap();
+        assert!(!s.search_index);
+    }
+
 
     #[test]
     fn reload_never_touches_a_broken_file() {

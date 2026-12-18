@@ -119,6 +119,8 @@ pub struct Workspace {
     pub batch: Option<crate::batch_rename::BatchRename>,
     /// Colour tags on files and folders (`labels.toml`).
     pub labels: ek_core::labels::Labels,
+    /// Search window (Ctrl+Shift+F, see `search_ui.rs`).
+    pub search: Option<crate::search_ui::SearchPalette>,
     /// Two panes side by side (see `dual.rs`).
     pub dual: Option<ek_core::dual::DualPanes>,
     pub menu: Option<ContextMenu>,
@@ -180,6 +182,7 @@ impl Workspace {
             settings: st.settings,
             themes: st.themes,
             dual: None,
+            search: None,
             labels: ek_core::labels::Labels::load(&st.dir.join("labels.toml")),
             settings_dir: st.dir,
             warnings: st.warnings,
@@ -239,6 +242,11 @@ impl Workspace {
 
     pub fn active_id(&self) -> u64 {
         self.tabs.active_tab().id
+    }
+
+    /// Select `path` in tab `tab` once its listing is done.
+    pub fn set_pending_select(&mut self, tab: u64, path: PathBuf) {
+        self.pending_select = Some((tab, path));
     }
 
     /// Run `f` as if tab `id` were active (lazy list rows of the pane without focus).
@@ -1283,6 +1291,7 @@ impl Workspace {
             }))
             .on_action(cx.listener(|ws, _: &ReopenTab, _, cx| ws.reopen_tab(cx)))
             .on_action(cx.listener(|ws, _: &ToggleDualPane, _, cx| ws.toggle_dual(cx)))
+            .on_action(cx.listener(|ws, _: &GlobalSearch, w, cx| ws.open_search(w, cx)))
             .on_action(cx.listener(|ws, _: &CopyToOther, _, cx| ws.send_to_other_pane(false, cx)))
             .on_action(cx.listener(|ws, _: &MoveToOther, _, cx| ws.send_to_other_pane(true, cx)))
             .on_action(cx.listener(|ws, _: &DuplicateTab, _, cx| {
@@ -1558,6 +1567,7 @@ impl Render for Workspace {
             .children(self.render_confirm(cx))
             .children(self.render_conflict(cx))
             .children(self.render_batch_rename(cx))
+            .children(self.render_search(cx))
             .children(self.render_quick_look(window, cx))
             .children(self.render_menu(window, cx))
             .children(self.render_dropdown(cx));

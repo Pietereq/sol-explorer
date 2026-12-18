@@ -36,6 +36,8 @@ pub enum DropAction {
     InvertSelection,
     Properties,
     Settings,
+    /// The search window (Ctrl+Shift+F).
+    Search,
     /// Exit completely, also the background Win+E helper.
     Quit,
     DuplicateTab(u64),
@@ -137,6 +139,8 @@ pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group
             item("Zaznacz wszystko", Some("square-check-big"), false, DropAction::SelectAll),
             item("Odwróć zaznaczenie", None, false, DropAction::InvertSelection),
             Separator,
+            item("Szukaj na wszystkich dyskach", Some("search"), false, DropAction::Search),
+            Separator,
             item("Właściwości", None, false, DropAction::Properties),
             item("Ustawienia", Some("settings"), false, DropAction::Settings),
             Separator,
@@ -207,6 +211,7 @@ impl Workspace {
                 ek_shell::reveal_properties(&p);
             }
             DropAction::Settings => self.toggle_settings(window, cx),
+            DropAction::Search => self.open_search(window, cx),
             DropAction::Quit => cx.quit(),
             DropAction::DuplicateTab(t) => self.duplicate_tab(t, cx),
             DropAction::TabToWindow(t) => self.tab_to_window(t, cx),

@@ -5,6 +5,7 @@ mod actions;
 mod anim;
 mod assets;
 mod batch_rename;
+mod search_ui;
 mod dual;
 mod results;
 mod tags;
@@ -109,8 +110,12 @@ fn main() {
         .with_assets(assets::Assets)
         .with_quit_mode(if resident { QuitMode::Explicit } else { QuitMode::LastWindowClosed })
         .run(move |cx: &mut App| {
-            let keymap = workspace::Startup::load().settings.keymap;
-            actions::bind(&keymap, cx);
+            let startup = workspace::Startup::load();
+            actions::bind(&startup.settings.keymap, cx);
+            // Instant search: load the saved name index and refresh it in the background.
+            if startup.settings.search_index {
+                search_ui::ensure_fresh(startup.dir.clone());
+            }
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<cli::StartTarget>();
             if let Some(l) = listener {
                 let tx = tx.clone();

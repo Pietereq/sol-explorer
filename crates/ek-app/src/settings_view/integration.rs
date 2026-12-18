@@ -139,6 +139,20 @@ impl SettingsPage {
             t,
         ));
 
+        out.push(heading("Wyszukiwanie", t));
+        let on = self.ws.upgrade().is_some_and(|ws| ws.read(cx).settings.search_index);
+        out.push(
+            checkbox("set-search-index", "Indeks nazw plików dla błyskawicznego wyszukiwania (Ctrl+Shift+F)", on, t)
+                .on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.search_index = !s.search_index)))
+                .into_any_element(),
+        );
+        out.push(note(
+            "Eksplorator zapamiętuje nazwy wszystkich plików na dyskach lokalnych (budowane w tle, zapis w index.bin obok ustawień), \
+             więc wyniki pojawiają się w trakcie pisania. Indeks odświeża się przy starcie i co 10 minut przy otwieraniu wyszukiwania. \
+             Na milion plików zajmuje około 50 MB pamięci.",
+            t,
+        ));
+
         out.push(heading("Skróty", t));
         let desktop = button("set-int-desktop", "Utwórz skrót na pulpicie", t);
         let start = button("set-int-start", "Dodaj do menu Start", t);

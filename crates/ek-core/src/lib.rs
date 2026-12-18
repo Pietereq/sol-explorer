@@ -17,6 +17,7 @@ pub mod preview;
 pub mod rename;
 pub mod names;
 pub mod nav;
+pub mod search;
 pub mod settings;
 pub mod sizes;
 pub mod sort;
