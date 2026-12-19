@@ -98,7 +98,9 @@ impl Workspace {
         let renaming = self.renaming.as_deref() == Some(&*e.path);
         let path = e.path.clone();
         let entry = e.clone();
-        let dim = e.hidden || e.system;
+        // Hidden / system items and items waiting to be pasted after Ctrl+X look faded.
+        let cut = self.cut.contains(&e.path);
+        let dim = e.hidden || e.system || cut;
         let size_state = if e.is_dir() && !self.active_view().is_some_and(|v| v.is_this_pc()) && !ek_core::virt::is_virtual(&e.path) {
             Some(self.sizes.state(&e.path))
         } else {
@@ -174,7 +176,7 @@ impl Workspace {
             .h(t.row_height)
             .px(t.sp_half())
             .rounded(t.radius)
-            .when(dim, |d| d.opacity(0.6))
+            .when(dim, |d| d.opacity(if cut { 0.45 } else { 0.6 }))
             .when(selected, |d| d.bg(t.selection))
             .when(!selected, |d| d.hover(|s| s.bg(t.hover)))
             .relative()
@@ -264,6 +266,10 @@ impl Workspace {
 
     pub fn render_file_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
+        // Something else was copied (here or in another program): cut items look normal again.
+        if !self.cut.is_empty() {
+            self.cut.sync(ek_shell::clipboard_sequence());
+        }
         self.mq.items.borrow_mut().clear();
         let Some(view) = self.active_view() else {
             return div().flex_1().into_any_element();

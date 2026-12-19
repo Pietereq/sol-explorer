@@ -122,6 +122,18 @@ pub fn clipboard_set_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
     }
 }
 
+/// The clipboard's change counter (Windows bumps it on every copy, in any program).
+pub fn clipboard_sequence() -> Option<u32> {
+    #[cfg(windows)]
+    {
+        Some(unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() })
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Files on the system clipboard and whether they were cut (not copied).
 /// `None` when the clipboard holds no files or cannot be opened.
 pub fn clipboard_get_files() -> Option<(Vec<PathBuf>, bool)> {

@@ -34,7 +34,7 @@ pub mod win_e_filter;
 pub mod win_e_hook;
 pub mod watch;
 
-pub use clipboard::{clipboard_get_files, clipboard_set_files};
+pub use clipboard::{clipboard_get_files, clipboard_sequence, clipboard_set_files};
 pub use context_menu::{show_shell_menu, try_show_shell_menu};
 pub use dragdrop::{default_drop_effect, register_drop_target, start_drag, DragKeys, DragOver, DropEffect, DropResult, OnDrop, OnHover};
 pub use drives::{drive_kind, drives, system_drive, Drive};

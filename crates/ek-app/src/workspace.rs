@@ -133,6 +133,8 @@ pub struct Workspace {
     pub labels: ek_core::labels::Labels,
     /// Search window (Ctrl+Shift+F, see `search_ui.rs`).
     pub search: Option<crate::search_ui::SearchPalette>,
+    /// Cut items waiting to be pasted (drawn faded).
+    pub cut: ek_core::cut::CutMarks,
     /// Two panes side by side (see `dual.rs`).
     pub dual: Option<ek_core::dual::DualPanes>,
     pub menu: Option<ContextMenu>,
@@ -194,6 +196,7 @@ impl Workspace {
             settings: st.settings,
             themes: st.themes,
             dual: None,
+            cut: Default::default(),
             search: None,
             labels: ek_core::labels::Labels::load(&st.dir.join("labels.toml")),
             settings_dir: st.dir,
@@ -972,9 +975,13 @@ impl Workspace {
         }
         let paths = self.selected_paths();
         if !paths.is_empty() {
-            if let Err(e) = ek_shell::clipboard_set_files(&paths, cut) {
-                self.warnings.push(e);
+            match ek_shell::clipboard_set_files(&paths, cut) {
+                // Cut items fade until pasted or until something else is copied.
+                Ok(()) if cut => self.cut.set(&paths, ek_shell::clipboard_sequence()),
+                Ok(()) => self.cut.clear(),
+                Err(e) => self.warnings.push(e),
             }
+            cx.notify();
         }
     }
 
@@ -991,6 +998,9 @@ impl Workspace {
                 return;
             }
             let _ = this.update(cx, |ws, cx| {
+                if cut {
+                    ws.cut.clear();
+                }
                 let n = paths.len();
                 let kind = if cut { OpKind::Move } else { OpKind::Copy };
                 let label = format!("{} {} {}", if cut { "Przenoszenie" } else { "Kopiowanie" }, n, elements(n));

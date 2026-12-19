@@ -523,7 +523,10 @@ impl Workspace {
             }
         };
         let dots = (!matches!(level, ViewLevel::List | ViewLevel::SmallIcons | ViewLevel::Details)).then(|| self.entry_dots(e, t)).flatten();
+        // Like the details list: hidden items and items cut with Ctrl+X look faded.
+        let cut = self.cut.contains(&e.path);
         let cell = cell
+            .when(cut || e.hidden || e.system, |d| d.opacity(if cut { 0.45 } else { 0.6 }))
             .child(probe)
             .when_some(dots, |d, dots| d.child(div().absolute().top(px(5.)).right(px(6.)).child(dots)))
             .when_some(checkbox, |d, cb| d.child(div().absolute().top(px(4.)).left(px(4.)).child(cb)));
