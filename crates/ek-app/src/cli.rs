@@ -17,6 +17,8 @@ pub enum StartTarget {
     Folder(PathBuf),
     /// Open the file's folder and select the file.
     SelectFile(PathBuf),
+    /// A file dialog of another program asked to be filled in (Ctrl+Alt+O).
+    Pick { hwnd: isize, title: String },
 }
 
 /// What kind of item a path is: Some(true) folder, Some(false) file, None missing.
@@ -101,7 +103,7 @@ impl StartTarget {
     /// Folder to open and the item to select in it ("" = "Ten komputer").
     pub fn folder_and_selection(&self, default: &Path) -> (PathBuf, Option<PathBuf>) {
         match self {
-            StartTarget::Default => (default.to_path_buf(), None),
+            StartTarget::Default | StartTarget::Pick { .. } => (default.to_path_buf(), None),
             StartTarget::ThisPc => (PathBuf::new(), None),
             StartTarget::Folder(p) => (p.clone(), None),
             StartTarget::SelectFile(p) => match p.parent() {

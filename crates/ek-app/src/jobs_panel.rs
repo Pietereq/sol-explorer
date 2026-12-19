@@ -283,7 +283,7 @@ impl Workspace {
                                 .when(all, |d| d.bg(t.accent).text_color(t.accent_text))
                                 .child(if all { "✓" } else { "" }),
                         )
-                        .child(format!("Zastosuj do wszystkich pozostałych ({} z {total})", remaining)),
+                        .child(format!("Zastosuj do wszystkich pozostałych konfliktów ({remaining})")),
                 )
             })
             .child(
@@ -295,6 +295,47 @@ impl Workspace {
                     .child(pick("conf-replace", "Zastąp", Btn::Primary, C::Replace)),
             );
         Some(modal("conflict", anim::key(c.cursor), px(520.), &t, body))
+    }
+
+    /// Shown while another program's file dialog waits for our choice.
+    pub fn render_pick_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let req = self.pick.as_ref()?;
+        let t = tokens(cx).clone();
+        let btn = |id: &'static str, label: &'static str, primary: bool| {
+            div()
+                .id(id)
+                .px(t.spacing)
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .rounded(t.radius)
+                .cursor_pointer()
+                .when(primary, |d| d.bg(t.accent).text_color(t.accent_text))
+                .when(!primary, |d| d.hover(|s| s.bg(t.hover)))
+                .child(label)
+        };
+        let title = if req.title.is_empty() { "okna wyboru pliku".to_string() } else { format!("„{}”", req.title) };
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(t.spacing)
+                .mx(t.sp_half())
+                .mb(t.sp_half())
+                .px(t.spacing)
+                .py(px(6.))
+                .rounded(t.radius)
+                .bg(t.bg_elevated)
+                .border_1()
+                .border_color(t.accent)
+                .child(crate::assets::icon("folder-open", px(15.), t.accent))
+                .child(div().flex_1().truncate().child(format!("Wybierz plik lub folder dla {title} — kliknij dwa razy plik albo użyj przycisków.")))
+                .child(btn("pick-cancel", "Anuluj", false).on_click(cx.listener(|ws, _, _, cx| ws.cancel_pick(cx))))
+                .child(btn("pick-folder", "Ten folder", false).on_click(cx.listener(|ws, _, _, cx| ws.pick_this_folder(cx))))
+                .child(btn("pick-sel", "Wybierz zaznaczone", true).on_click(cx.listener(|ws, _, _, cx| ws.pick_selected(cx))))
+                .into_any_element(),
+        )
     }
 
     pub fn render_confirm(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

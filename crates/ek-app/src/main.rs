@@ -138,6 +138,14 @@ fn main() {
                 });
             }
             cx.set_global(WinETx(tx.clone()));
+            if startup.settings.dialog_bridge {
+                let tx = tx.clone();
+                if let Err(e) = ek_shell::dialog_bridge::start(move |t| {
+                    let _ = tx.unbounded_send(cli::StartTarget::Pick { hwnd: t.hwnd, title: t.title });
+                }) {
+                    eprintln!("Sol Explorer: {e}");
+                }
+            }
             if resident {
                 apply_win_e(true, cx);
             }
@@ -165,10 +173,17 @@ fn main() {
                         continue;
                     }
                     // No window (background start, or the last one was closed): open one.
+                    let target_again = target.clone();
                     let task = cx.update(|cx| open_main_window(cx, target));
                     match task.await {
                         Ok(h) => {
-                            let _ = h.update(cx, |_, window, _| window.activate_window());
+                            let again = target_again.clone();
+                            let _ = h.update(cx, |ws, window, cx| {
+                                if matches!(again, cli::StartTarget::Pick { .. }) {
+                                    ws.open_target(&again, cx);
+                                }
+                                window.activate_window()
+                            });
                             handle = Some(h);
                         }
                         Err(e) => eprintln!("Eksplorator: nie można otworzyć okna: {e:#}"),

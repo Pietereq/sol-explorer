@@ -190,6 +190,21 @@ impl SettingsPage {
             t,
         ));
 
+        out.push(heading("Okna „Otwórz” i „Zapisz” innych programów", t));
+        let on = self.ws.upgrade().is_some_and(|ws| ws.read(cx).settings.dialog_bridge);
+        out.push(
+            checkbox("set-dialog-bridge", "Wybieranie plików w Sol Explorer skrótem Ctrl+Alt+O", on, t)
+                .on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.dialog_bridge = !s.dialog_bridge)))
+                .into_any_element(),
+        );
+        out.push(note(
+            "Gdy jakiś program pyta o plik lub folder (okno „Otwórz”, „Zapisz jako”, „Wybierz folder”), naciśnij Ctrl+Alt+O. \
+             Sol Explorer wyskoczy w trybie wyboru, a po wskazaniu pliku sam wpisze ścieżkę do tamtego okna i je zatwierdzi. \
+             Działa przez zwykłe komunikaty okien, bez wstrzykiwania kodu do innych programów, więc jest bezpieczne także przy grach \
+             z zabezpieczeniem anty-cheat. Działa ze standardowymi oknami Windows (nie z oknami sklepowymi UWP). Zmiana skrótu wymaga ponownego uruchomienia.",
+            t,
+        ));
+
         out.push(heading("Skróty", t));
         let desktop = button("set-int-desktop", "Utwórz skrót na pulpicie", t);
         let start = button("set-int-start", "Dodaj do menu Start", t);

@@ -63,6 +63,13 @@ pub struct JobInfo {
     pub extract: Option<crate::archive_ui::ExtractRun>,
 }
 
+/// A dialog of another program waiting for our choice.
+#[derive(Clone, Debug)]
+pub struct PickRequest {
+    pub hwnd: isize,
+    pub title: String,
+}
+
 /// Names already taken at the destination: asked once for all of them.
 pub struct ConflictAsk {
     pub op: Op,
@@ -136,6 +143,8 @@ pub struct Workspace {
     pending_select: Option<(u64, PathBuf)>,
     pub confirm: Option<Confirm>,
     pub conflict: Option<ConflictAsk>,
+    /// Set while Sol Explorer is choosing a file for another program's dialog.
+    pub pick: Option<PickRequest>,
     pub batch: Option<crate::batch_rename::BatchRename>,
     /// Colour tags on files and folders (`labels.toml`).
     pub labels: ek_core::labels::Labels,
@@ -227,6 +236,7 @@ impl Workspace {
             pending_select: None,
             confirm: None,
             conflict: None,
+            pick: None,
             batch: None,
             menu: None,
             dropdown: None,
@@ -329,6 +339,10 @@ impl Workspace {
 
     /// Opens what another launch asked for (single instance) in a new tab.
     pub fn open_target(&mut self, target: &crate::cli::StartTarget, cx: &mut Context<Self>) {
+        if let crate::cli::StartTarget::Pick { hwnd, title } = target {
+            self.begin_pick(*hwnd, title.clone(), cx);
+            return;
+        }
         let (dir, select) = target.folder_and_selection(&platform::home_dir());
         if !dir.as_os_str().is_empty() {
             self.recent.push(dir.clone());
@@ -704,6 +718,49 @@ impl Workspace {
         self.sizes.request(paths, Priority::Visible);
     }
 
+    // ---------- choosing for another program's dialog ----------
+
+    pub fn begin_pick(&mut self, hwnd: isize, title: String, cx: &mut Context<Self>) {
+        self.pick = Some(PickRequest { hwnd, title });
+        cx.notify();
+    }
+
+    pub fn cancel_pick(&mut self, cx: &mut Context<Self>) {
+        self.pick = None;
+        cx.notify();
+    }
+
+    /// Sends the choice to the waiting dialog (on a background thread: the dialog's
+    /// program may be slow to answer) and leaves choose mode.
+    pub fn finish_pick(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let Some(req) = self.pick.take() else { return };
+        cx.notify();
+        let Some(fill) = ek_shell::dialog_bridge::plan_fill(&paths) else {
+            self.pick = Some(req);
+            return;
+        };
+        let hwnd = req.hwnd;
+        std::thread::spawn(move || {
+            if let Err(e) = ek_shell::dialog_bridge::fill(hwnd, &fill) {
+                eprintln!("Sol Explorer: {e}");
+            }
+        });
+    }
+
+    /// "Wybierz zaznaczone": the selection, or the open folder when nothing is selected.
+    pub fn pick_selected(&mut self, cx: &mut Context<Self>) {
+        let mut paths = self.selected_paths();
+        if paths.is_empty() {
+            paths.push(self.current_dir());
+        }
+        self.finish_pick(paths, cx);
+    }
+
+    pub fn pick_this_folder(&mut self, cx: &mut Context<Self>) {
+        let dir = self.current_dir();
+        self.finish_pick(vec![dir], cx);
+    }
+
     // ---------- selection helpers ----------
 
     pub fn selected_paths(&self) -> Vec<PathBuf> {
@@ -726,6 +783,10 @@ impl Workspace {
 
     pub fn open_entry(&mut self, e: &Entry, cx: &mut Context<Self>) {
         if self.open_special(e, cx) {
+            return;
+        }
+        if self.pick.is_some() && !e.is_dir() {
+            self.finish_pick(vec![e.path.to_path_buf()], cx);
             return;
         }
         if e.is_dir() {
@@ -1371,6 +1432,7 @@ impl Workspace {
     // ---------- settings ----------
 
     pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        ek_shell::dialog_bridge::set_active(self.settings.dialog_bridge);
         cx.set_global(crate::theme::resolve(&self.settings, &self.themes, self.system_dark));
         bind(&self.settings.keymap, cx);
         self.policy = policy_from(&self.settings);
@@ -1698,6 +1760,7 @@ impl Render for Workspace {
                         ))
                         .children(pane),
                 )
+                    .children(self.render_pick_bar(cx))
                     .children(self.render_update_bar(cx))
                     .when(layout.status_bar, |d| d.child(self.render_status(cx)))
             }

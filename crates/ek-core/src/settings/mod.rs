@@ -66,6 +66,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// The search box in the title bar also finds names in subfolders.
     pub filter_subfolders: bool,
+    /// Ctrl+Alt+O over another program's Open/Save dialog picks the file in Sol Explorer.
+    pub dialog_bridge: bool,
     pub favorites: Vec<PathBuf>,
     pub layout: Layout,
     pub size_policy: SizePolicySettings,
@@ -82,6 +84,7 @@ impl Default for Settings {
             search_index: true,
             check_updates: true,
             filter_subfolders: true,
+            dialog_bridge: true,
             favorites: Vec::new(),
             layout: Layout::default(),
             size_policy: SizePolicySettings::default(),
@@ -315,6 +318,13 @@ mod tests {
         assert!(Settings::default().filter_subfolders);
         let s: Settings = toml::from_str("search_index = false").unwrap();
         assert!(s.filter_subfolders);
+    }
+
+    #[test]
+    fn dialog_bridge_is_on_by_default_also_for_old_files() {
+        assert!(Settings::default().dialog_bridge);
+        let s: Settings = toml::from_str("search_index = false").unwrap();
+        assert!(s.dialog_bridge);
     }
 
     #[test]

@@ -17,6 +17,7 @@ mod util;
 
 pub mod clipboard;
 pub mod default_app;
+pub mod dialog_bridge;
 pub mod context_menu;
 pub mod dragdrop;
 pub mod drives;

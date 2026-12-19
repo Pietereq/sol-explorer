@@ -43,6 +43,8 @@ i uruchamia ponownie. Ręcznie: **Ustawienia → Integracja → Aktualizacje →
 | 🏷️ **Kolorowe tagi** | Na plikach i folderach, z listą w pasku bocznym; idą za plikiem przy zmianie nazwy i przenoszeniu. |
 | ✏️ **Masowa zmiana nazw** | `F2` przy kilku plikach: szablon `{name}` `{n}` `{date}` `{ext}`, znajdź i zamień, wielkość liter, podgląd na żywo. |
 | 📦 **Kolejka kopiowania** | Pauza i wznawianie, konflikty raz dla wszystkich, ponowienie po błędzie, prędkość, „kto blokuje plik” z zamykaniem programu. |
+| ⚠️ **Konflikty jak w Windows** | Kopiowanie lub przenoszenie na istniejące nazwy pyta o każdy plik (rozmiar i data obu wersji, który nowszy): **Zastąp** (stary do Kosza), **Pomiń**, **Zachowaj oba**, **Tylko nowsze**, plus „zastosuj do wszystkich”. Folder trafiający na folder o tej samej nazwie jest scalany. |
+| 📂 **Wybieranie plików dla innych programów** | Gdy program pokazuje okno „Otwórz / Zapisz jako / Wybierz folder”, `Ctrl+Alt+O` otwiera Sol Explorer w trybie wyboru; wskazany plik (lub kilka z jednego folderu) sam wpisuje się w tamto okno. Bez wstrzykiwania kodu do innych programów, więc bezpieczne także w grach z anty-cheatem. Nie działa z oknami UWP. |
 | 🗜️ **Archiwa** | ZIP, RAR, 7z, tar (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`) oraz `.gz`, `.bz2`, `.xz`, `.zst`: wchodzenie do archiwum dwuklikiem jak do folderu i wypakowywanie z menu prawego przycisku (**Wypakuj tutaj**, **Wypakuj do „nazwa\\”**, do drugiego panelu, **Wypakuj do…**), z paskiem postępu, pauzą i anulowaniem. |
 | 🧬 **Duplikaty i porównanie** | Wyszukiwanie identycznych plików (po zawartości) i porównywanie dwóch folderów. |
 | 📏 **Rozmiary folderów** | Liczone w tle, najpierw dla widocznych wierszy; dyski sieciowe i wymienne na żądanie. |
@@ -54,14 +56,14 @@ Wygląd inspirowany [Arke](https://github.com/Koimsurai/Arke), ale to w całośc
 
 ## 🚀 Nowe wydanie (dla autora)
 
-1. Podbij `version` w `Cargo.toml` (np. `0.3.0`) i wyślij na `main`.
+1. Podbij `version` w `Cargo.toml` (np. `0.4.0`) i wyślij na `main`.
 2. Workflow **Wydanie** sam zauważy nową wersję, zbuduje program i instalator (Inno Setup),
-   utworzy tag `v0.3.0` i opublikuje wydanie w Releases. Można go też uruchomić ręcznie
+   utworzy tag `v0.4.0` i opublikuje wydanie w Releases. Można go też uruchomić ręcznie
    (Actions → Wydanie → Run workflow).
 3. Zainstalowane kopie zaproponują aktualizację same.
 
 Instalator lokalnie: `cargo build --release -p ek-app`, potem
-`iscc /DAppVersion=0.3.0 installer\sol-explorer.iss`.
+`iscc /DAppVersion=0.4.0 installer\sol-explorer.iss`.
 
 ## 🛠️ Budowanie ze źródeł
 
