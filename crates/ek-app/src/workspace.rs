@@ -1604,6 +1604,11 @@ impl Workspace {
             .on_action(cx.listener(|ws, _: &Last, _, cx| ws.move_cursor(1_000_000, false, cx)))
             .on_action(cx.listener(|ws, _: &QuickLook, _, cx| ws.toggle_quick_look(cx)))
             .on_action(cx.listener(|ws, _: &OpenSelected, _, cx| {
+                // Enter in the conflict dialog = its default button, "Zastąp" (like Windows).
+                if ws.conflict.is_some() {
+                    ws.resolve_conflict(ConflictChoice::Replace, cx);
+                    return;
+                }
                 ws.pane.quick_look = false;
                 let Some(v) = ws.active_view() else { return };
                 let sel = ws.tabs.active_tab().selection.paths();
@@ -1617,6 +1622,14 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|ws, _: &ClearSelection, _, cx| {
+                if ws.conflict.is_some() {
+                    ws.resolve_conflict(ConflictChoice::Cancel, cx);
+                    return;
+                }
+                if ws.pick.is_some() {
+                    ws.cancel_pick(cx);
+                    return;
+                }
                 // Esc first closes the quick look, the next one clears the selection.
                 if std::mem::take(&mut ws.pane.quick_look) {
                     cx.notify();
