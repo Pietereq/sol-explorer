@@ -53,17 +53,15 @@ pub fn run_installer(installer: &Path) -> Result<(), String> {
         .map_err(|e| format!("Nie można uruchomić instalatora: {e}"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     fn file_url(p: &Path) -> String {
         format!("file://{}", p.to_string_lossy().replace('\\', "/"))
     }
 
     #[test]
-    #[cfg(unix)]
     fn get_and_download_work_and_report_errors() {
         let d = tempfile::tempdir().unwrap();
         let src = d.path().join("latest.json");
