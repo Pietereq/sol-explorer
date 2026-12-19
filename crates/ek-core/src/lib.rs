@@ -8,6 +8,7 @@ pub mod archive;
 pub mod cancel;
 pub mod compare;
 pub mod cut;
+pub mod deep;
 pub mod dual;
 pub mod dupes;
 pub mod entry;

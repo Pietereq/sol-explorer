@@ -290,7 +290,7 @@ impl Workspace {
 
     /// The active tab shows a result list (tag, search, duplicates…), not a real folder.
     pub fn in_results(&self) -> bool {
-        self.active_view().is_some_and(|v| ek_core::virt::is_virtual(&v.dir))
+        self.active_view().is_some_and(|v| ek_core::virt::is_virtual(&v.dir) || !v.deep.is_empty())
     }
 
     pub fn current_dir(&self) -> PathBuf {
@@ -588,7 +588,7 @@ impl Workspace {
             return; // keep showing the old list until the refresh is complete
         }
         // Small folders: sort every batch; large ones only when finished.
-        if done || view.all.len() <= 5000 {
+        if done || view.all.len() <= 5000 || !view.deep.is_empty() {
             self.recompute(tab_id, cx);
         } else {
             let v = self.views.get_mut(&tab_id).expect("view");
@@ -619,16 +619,17 @@ impl Workspace {
             SizeState::Done(n) | SizeState::Partial(n) => Some(n),
             _ => None,
         };
-        if view.all.len() <= 5000 {
-            view.visible = visible_indices(&view.all, &filter, show_hidden, sort, &dir_size);
+        let combined = view.combined();
+        if combined.len() <= 5000 {
+            view.visible = visible_indices(&combined, &filter, show_hidden, sort, &dir_size);
             if let Some(t) = self.tabs.tabs.iter_mut().find(|t| t.id == tab_id) {
-                let entries: Vec<Entry> = view.visible.iter().map(|&i| view.all[i].clone()).collect();
+                let entries: Vec<Entry> = view.visible.iter().map(|&i| combined[i].clone()).collect();
                 t.selection.retain_existing(&entries);
             }
             self.regroup(tab_id, cx);
             return;
         }
-        let all = view.all.clone();
+        let all = combined;
         view.sort_task = Some(cx.spawn(async move |this, cx| {
             let order = cx
                 .background_spawn(async move { visible_indices(&all, &filter, show_hidden, sort, &dir_size) })
@@ -1203,6 +1204,7 @@ impl Workspace {
                 self.tabs.active_tab_mut().filter = t.to_string();
                 let id = self.active_id();
                 self.recompute(id, cx);
+                self.update_deep(id, cx);
             }
             InputEvent::Submit(_) => self.list_focus.focus(window, cx),
             InputEvent::Cancel => {
@@ -1210,10 +1212,88 @@ impl Workspace {
                 self.tabs.active_tab_mut().filter.clear();
                 let id = self.active_id();
                 self.recompute(id, cx);
+                self.update_deep(id, cx);
                 self.list_focus.focus(window, cx);
             }
             InputEvent::Blur => {}
         }
+    }
+
+    pub fn toggle_filter_subfolders(&mut self, cx: &mut Context<Self>) {
+        self.settings.filter_subfolders = !self.settings.filter_subfolders;
+        self.save_settings();
+        let id = self.active_id();
+        self.update_deep(id, cx);
+        cx.notify();
+    }
+
+    /// Start (or stop) looking for the search box's text in subfolders of tab `tab_id`.
+    pub fn update_deep(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.tabs.iter().find(|t| t.id == tab_id) else { return };
+        let query = tab.filter.trim().to_string();
+        let (on, show_hidden) = (self.settings.filter_subfolders, self.settings.show_hidden);
+        let Some(view) = self.views.get_mut(&tab_id) else { return };
+        let real = !view.is_this_pc() && !ek_core::virt::is_virtual(&view.dir);
+        if !(on && real && deep_worth_it(&query)) {
+            if view.deep_busy || !view.deep.is_empty() || !view.deep_query.is_empty() {
+                view.clear_deep();
+                self.recompute(tab_id, cx);
+            }
+            return;
+        }
+        if view.deep_query == query {
+            return;
+        }
+        let had = !view.deep.is_empty();
+        view.clear_deep();
+        view.deep_query = query.clone();
+        view.deep_busy = true;
+        let cancel = view.deep_cancel.clone();
+        let root = view.dir.clone();
+        if had {
+            self.recompute(tab_id, cx);
+        }
+        cx.notify();
+        let view = self.views.get_mut(&tab_id).expect("view");
+        view.deep_task = Some(cx.spawn(async move |this, cx| {
+            // Wait until typing pauses.
+            cx.background_executor().timer(Duration::from_millis(220)).await;
+            if cancel.is_cancelled() {
+                return;
+            }
+            let (tx, mut rx) = mpsc::unbounded::<Vec<Entry>>();
+            let c = cancel.clone();
+            std::thread::spawn(move || {
+                ek_core::deep::find_below(&root, &query, show_hidden, DEEP_MAX, &c, &mut |b, _| {
+                    if !b.is_empty() {
+                        let _ = tx.unbounded_send(b);
+                    }
+                });
+            });
+            while let Some(first) = rx.next().await {
+                let mut batch = first;
+                while let Ok(mut more) = rx.try_recv() {
+                    batch.append(&mut more);
+                }
+                let ok = this.update(cx, |ws, cx| {
+                    if let Some(v) = ws.views.get_mut(&tab_id).filter(|_| !cancel.is_cancelled()) {
+                        v.deep.append(&mut batch);
+                        ws.recompute(tab_id, cx);
+                    }
+                });
+                if ok.is_err() {
+                    return;
+                }
+                // At most a few re-sorts per second while results pour in.
+                cx.background_executor().timer(Duration::from_millis(120)).await;
+            }
+            let _ = this.update(cx, |ws, cx| {
+                if let Some(v) = ws.views.get_mut(&tab_id).filter(|_| !cancel.is_cancelled()) {
+                    v.deep_busy = false;
+                }
+                cx.notify();
+            });
+        }));
     }
 
     /// Letters typed in the list jump to the first matching name.
@@ -1483,6 +1563,14 @@ pub fn open_bg(path: PathBuf, cx: &mut App) {
 /// True when the active tab shows "Ten komputer" (drive entries must not be deleted/renamed/cut).
 fn is_this_pc(ws: &Workspace) -> bool {
     ws.active_view().is_some_and(|v| v.is_this_pc())
+}
+
+/// Most subfolder matches the search box shows.
+pub const DEEP_MAX: usize = 3000;
+
+/// One letter would match nearly everything below the folder: start at two.
+pub fn deep_worth_it(query: &str) -> bool {
+    query.trim().chars().count() >= 2
 }
 
 pub fn elements(n: usize) -> &'static str {

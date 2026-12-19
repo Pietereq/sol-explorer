@@ -35,7 +35,7 @@ i uruchamia ponownie. Ręcznie: **Ustawienia → Integracja → Aktualizacje →
 
 | | |
 |---|---|
-| 🔎 **Wyszukiwanie jak Everything** | `Ctrl+Shift+F`: wyniki ze wszystkich dysków w trakcie pisania. Filtry `ext:pdf`, `size:>10mb`, `data:tydzień`, `typ:folder`, `*.jpg`; wszystkie wyniki jako karta. |
+| 🔎 **Wyszukiwanie jak Everything** | `Ctrl+Shift+F`: wyniki ze wszystkich dysków w trakcie pisania. Filtry `ext:pdf`, `size:>10mb`, `data:tydzień`, `typ:folder`, `*.jpg`; wszystkie wyniki jako karta. Pole szukania u góry (`Ctrl+F`) przeszukuje też podfoldery otwartego folderu, z kolumną „Lokalizacja” (przycisk obok pola to wyłącza). |
 | 👁️ **Szybki podgląd** | `Spacja`: duży podgląd obrazu, tekstu lub szczegółów; strzałki przechodzą dalej. |
 | 🗂️ **Karty** | Pionowe karty w pasku bocznym, `Ctrl+Shift+T` przywraca zamkniętą, duplikowanie, przeniesienie do nowego okna. |
 | 🪟 **Dwa panele** | `Ctrl+Shift+D`; `Shift+F5` kopiuje, `Shift+F6` przenosi do drugiego panelu. |

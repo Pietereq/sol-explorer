@@ -55,6 +55,16 @@ impl Workspace {
         let can_up = !self.current_dir().as_os_str().is_empty();
         let folder = crate::platform::display_name(&self.current_dir());
         let filter_empty = self.tabs.active_tab().filter.is_empty();
+        let deep_on = self.settings.filter_subfolders;
+        let deep_info = self.active_view().filter(|_| !filter_empty && deep_on).and_then(|v| {
+            if v.deep_busy {
+                Some(if v.deep.is_empty() { "szukam w podfolderach…".to_string() } else { format!("+{} · szukam…", v.deep.len()) })
+            } else if !v.deep.is_empty() {
+                Some(format!("+{} w podfolderach", v.deep.len()))
+            } else {
+                None
+            }
+        });
         let maximized = window.is_maximized();
         div()
             .id("titlebar")
@@ -97,7 +107,28 @@ impl Workspace {
                     .child(div().flex_1().child(self.filter_input.clone()))
                     .when(filter_empty, |d| {
                         d.child(div().text_size(t.font_size * 0.85).text_color(t.text_muted).whitespace_nowrap().child(format!("{folder} · Ctrl+F")))
-                    }),
+                    })
+                    .when_some(deep_info, |d, info| {
+                        d.child(div().text_size(t.font_size * 0.85).text_color(t.text_muted).whitespace_nowrap().child(info))
+                    })
+                    .child(
+                        div()
+                            .id("search-subfolders")
+                            .flex_none()
+                            .size(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(t.radius)
+                            .cursor_pointer()
+                            .when(deep_on, |d| d.bg(t.accent.opacity(0.18)))
+                            .hover(|s| s.bg(t.hover))
+                            .child(icon("folder-tree", px(14.), if deep_on { t.accent } else { t.text_muted }))
+                            .tooltip(move |_, cx| {
+                                crate::jobs_panel::tooltip(if deep_on { "Szukam też w podfolderach (kliknij, żeby wyłączyć)" } else { "Szukaj też w podfolderach" }, cx)
+                            })
+                            .on_click(cx.listener(|ws, _, _, cx| ws.toggle_filter_subfolders(cx))),
+                    ),
             )
             .child(div().flex_1().h_full())
             .child(

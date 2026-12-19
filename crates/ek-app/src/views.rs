@@ -177,11 +177,11 @@ impl Workspace {
         let now = SystemTime::now();
         let offset = chrono::Local::now().offset().local_minus_utc();
         if view.visible.len() <= 5000 {
-            view.rows = Some(Arc::new(group_rows(&view.all, &view.visible, group, now, offset, &collapsed)));
+            view.rows = Some(Arc::new(group_rows(&view.combined(), &view.visible, group, now, offset, &collapsed)));
             cx.notify();
             return;
         }
-        let (all, visible) = (view.all.clone(), view.visible.clone());
+        let (all, visible) = (view.combined(), view.visible.clone());
         view.group_task = Some(cx.spawn(async move |this, cx| {
             let rows = cx.background_spawn(async move { group_rows(&all, &visible, group, now, offset, &collapsed) }).await;
             let _ = this.update(cx, |ws, cx| {

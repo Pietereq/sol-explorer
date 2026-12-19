@@ -64,6 +64,8 @@ pub struct Settings {
     pub search_index: bool,
     /// Look for a new version on GitHub at start and once a day.
     pub check_updates: bool,
+    /// The search box in the title bar also finds names in subfolders.
+    pub filter_subfolders: bool,
     pub favorites: Vec<PathBuf>,
     pub layout: Layout,
     pub size_policy: SizePolicySettings,
@@ -79,6 +81,7 @@ impl Default for Settings {
             confirm_recycle: false,
             search_index: true,
             check_updates: true,
+            filter_subfolders: true,
             favorites: Vec::new(),
             layout: Layout::default(),
             size_policy: SizePolicySettings::default(),
@@ -305,6 +308,13 @@ mod tests {
         assert!(Settings::default().check_updates);
         let s: Settings = toml::from_str("search_index = false").unwrap();
         assert!(s.check_updates);
+    }
+
+    #[test]
+    fn subfolder_search_is_on_by_default_also_for_old_files() {
+        assert!(Settings::default().filter_subfolders);
+        let s: Settings = toml::from_str("search_index = false").unwrap();
+        assert!(s.filter_subfolders);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 name: Wydanie
+# Builds the installer when the version in Cargo.toml changes.
 
 # Nowe wydanie: podbij `version` w Cargo.toml i wyślij na main.
 # Jeśli wydania v<wersja> jeszcze nie ma, workflow zbuduje program i instalator,

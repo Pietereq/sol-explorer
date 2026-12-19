@@ -30,6 +30,13 @@ pub struct FolderView {
     /// Result lists: note per item, and what a slow list is doing while it loads.
     pub notes: std::collections::HashMap<Arc<Path>, String>,
     pub status: Option<String>,
+    /// Matches of the search box found in subfolders (indexed after `all` in `visible`).
+    pub deep: Vec<Entry>,
+    /// The query `deep` belongs to, the running walk and whether it is still going.
+    pub deep_query: String,
+    pub deep_cancel: CancelToken,
+    pub deep_busy: bool,
+    pub deep_task: Option<Task<()>>,
 }
 
 impl FolderView {
@@ -54,6 +61,11 @@ impl FolderView {
             group_task: None,
             notes: Default::default(),
             status: None,
+            deep: Vec::new(),
+            deep_query: String::new(),
+            deep_cancel: CancelToken::new(),
+            deep_busy: false,
+            deep_task: None,
         }
     }
 
@@ -61,12 +73,38 @@ impl FolderView {
         self.dir.as_os_str().is_empty()
     }
 
+    /// Entry `i` of the folder list followed by the subfolder matches.
+    pub fn get(&self, i: usize) -> Option<&Entry> {
+        match i.checked_sub(self.all.len()) {
+            None => self.all.get(i),
+            Some(j) => self.deep.get(j),
+        }
+    }
+
+    /// `all` and `deep` as one list (what `visible` indexes).
+    pub fn combined(&self) -> Vec<Entry> {
+        if self.deep.is_empty() {
+            return self.all.clone();
+        }
+        self.all.iter().chain(self.deep.iter()).cloned().collect()
+    }
+
+    /// Drop the subfolder matches and stop looking for more.
+    pub fn clear_deep(&mut self) {
+        self.deep_cancel.cancel();
+        self.deep_cancel = CancelToken::new();
+        self.deep.clear();
+        self.deep_query.clear();
+        self.deep_busy = false;
+        self.deep_task = None;
+    }
+
     pub fn entry(&self, visible_ix: usize) -> Option<&Entry> {
-        self.visible.get(visible_ix).and_then(|&i| self.all.get(i))
+        self.visible.get(visible_ix).and_then(|&i| self.get(i))
     }
 
     pub fn visible_entries(&self) -> Vec<Entry> {
-        self.visible.iter().filter_map(|&i| self.all.get(i).cloned()).collect()
+        self.visible.iter().filter_map(|&i| self.get(i).cloned()).collect()
     }
 
     /// Positions in `visible` in the order they are shown (groups reorder, collapsed hide).
@@ -86,11 +124,12 @@ impl FolderView {
     }
 
     pub fn position_of(&self, path: &Path) -> Option<usize> {
-        self.visible.iter().position(|&i| self.all.get(i).is_some_and(|e| &*e.path == path))
+        self.visible.iter().position(|&i| self.get(i).is_some_and(|e| &*e.path == path))
     }
 
     pub fn stop(&mut self) {
         self.cancel.cancel();
+        self.deep_cancel.cancel();
         if let Some(w) = self.watch_cancel.take() {
             w.cancel();
         }

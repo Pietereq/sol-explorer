@@ -290,13 +290,41 @@ impl Workspace {
                 None => name,
             };
         }
-        e.path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+        let parent = e.path.parent().unwrap_or(Path::new(""));
+        // Search box hits below the open folder: where inside it.
+        if let Some(v) = self.active_view().filter(|v| !v.deep.is_empty()) {
+            return deep_note(&v.dir, parent);
+        }
+        parent.to_string_lossy().into_owned()
+    }
+}
+
+/// Location of a search box hit relative to the open folder ("Ten folder" for its own items).
+pub fn deep_note(dir: &Path, parent: &Path) -> String {
+    match parent.strip_prefix(dir) {
+        Ok(rel) if rel.as_os_str().is_empty() => "Ten folder".into(),
+        Ok(rel) => rel.to_string_lossy().into_owned(),
+        Err(_) => parent.to_string_lossy().into_owned(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_note_is_relative_to_the_open_folder() {
+        let d = Path::new("/home/u/docs");
+        assert_eq!(deep_note(d, d), "Ten folder");
+        assert_eq!(deep_note(d, &d.join("a").join("b")), Path::new("a").join("b").to_string_lossy());
+        assert_eq!(deep_note(d, Path::new("/tmp")), "/tmp");
+    }
+
+    #[test]
+    fn deep_search_starts_at_two_letters() {
+        assert!(!crate::workspace::deep_worth_it(" a "));
+        assert!(crate::workspace::deep_worth_it("ab"));
+    }
 
     #[test]
     fn items_inside_archives_are_recognised() {

@@ -9,22 +9,37 @@ pub fn filter_entries(all: &[Entry], query: &str) -> Vec<usize> {
     if q.is_empty() {
         return (0..all.len()).collect();
     }
-    let q = q.to_lowercase();
-    let pattern: Vec<char> = q.chars().collect();
-    let wild = pattern.iter().any(|c| matches!(c, '*' | '?'));
+    let m = NameMatcher::new(q);
     all.iter()
         .enumerate()
-        .filter(|(_, e)| {
-            let name = e.name.to_lowercase();
-            if wild {
-                let n: Vec<char> = name.chars().collect();
-                wildcard_match(&pattern, &n)
-            } else {
-                name.contains(q.as_str())
-            }
-        })
+        .filter(|(_, e)| m.matches(&e.name))
         .map(|(i, _)| i)
         .collect()
+}
+
+/// One query, checked against one name at a time (same rules as `filter_entries`).
+pub struct NameMatcher {
+    q: String,
+    pattern: Vec<char>,
+    wild: bool,
+}
+
+impl NameMatcher {
+    pub fn new(query: &str) -> Self {
+        let q = query.trim().to_lowercase();
+        let pattern: Vec<char> = q.chars().collect();
+        let wild = pattern.iter().any(|c| matches!(c, '*' | '?'));
+        NameMatcher { q, pattern, wild }
+    }
+    pub fn matches(&self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        if self.wild {
+            let n: Vec<char> = name.chars().collect();
+            wildcard_match(&self.pattern, &n)
+        } else {
+            name.contains(self.q.as_str())
+        }
+    }
 }
 
 /// `*` = any run of chars (incl. empty), `?` = exactly one char. Linear-ish
