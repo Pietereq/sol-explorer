@@ -56,14 +56,14 @@ Wygląd inspirowany [Arke](https://github.com/Koimsurai/Arke), ale to w całośc
 
 ## 🚀 Nowe wydanie (dla autora)
 
-1. Podbij `version` w `Cargo.toml` (np. `0.4.0`) i wyślij na `main`.
+1. Podbij `version` w `Cargo.toml` (np. `0.4.1`) i wyślij na `main`.
 2. Workflow **Wydanie** sam zauważy nową wersję, zbuduje program i instalator (Inno Setup),
-   utworzy tag `v0.4.0` i opublikuje wydanie w Releases. Można go też uruchomić ręcznie
+   utworzy tag `v0.4.1` i opublikuje wydanie w Releases. Można go też uruchomić ręcznie
    (Actions → Wydanie → Run workflow).
 3. Zainstalowane kopie zaproponują aktualizację same.
 
 Instalator lokalnie: `cargo build --release -p ek-app`, potem
-`iscc /DAppVersion=0.4.0 installer\sol-explorer.iss`.
+`iscc /DAppVersion=0.4.1 installer\sol-explorer.iss`.
 
 ## 🛠️ Budowanie ze źródeł
 

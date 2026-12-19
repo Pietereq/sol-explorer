@@ -59,7 +59,7 @@ pub const HOTKEY_TEXT: &str = "Ctrl+Alt+O";
 
 /// Starts the hotkey. `on_request` runs on the hotkey thread for each press over a
 /// file dialog of another program and must return quickly.
-pub fn start(on_request: impl Fn(Target) + Send + 'static) -> Result<(), String> {
+pub fn start(on_request: impl Fn(Target) + Send + Sync + 'static) -> Result<(), String> {
     #[cfg(windows)]
     {
         imp::start(Box::new(on_request))
@@ -109,7 +109,7 @@ mod imp {
         SendMessageW, SetForegroundWindow, BM_CLICK, MSG, WM_HOTKEY, WM_SETTEXT,
     };
 
-    type Callback = Box<dyn Fn(Target) + Send>;
+    type Callback = Box<dyn Fn(Target) + Send + Sync>;
     static CALLBACK: OnceLock<Callback> = OnceLock::new();
 
     pub fn start(cb: Callback) -> Result<(), String> {
