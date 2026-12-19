@@ -13,7 +13,7 @@ use ek_core::{
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Pixels, Point,
+    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, NavigationDirection, Pixels, Point,
     Subscription, Task, Window, div, prelude::*,
 };
 use std::collections::HashMap;
@@ -68,6 +68,16 @@ pub struct ConflictAsk {
     pub op: Op,
     pub label: String,
     pub conflicts: Vec<(PathBuf, PathBuf)>,
+}
+
+/// Which way a mouse button moves through history: `Some(true)` back, `Some(false)`
+/// forward, `None` for buttons that don't navigate.
+pub fn mouse_history(b: MouseButton) -> Option<bool> {
+    match b {
+        MouseButton::Navigate(NavigationDirection::Back) => Some(true),
+        MouseButton::Navigate(NavigationDirection::Forward) => Some(false),
+        _ => None,
+    }
 }
 
 /// How long a finished job's summary stays on screen.
@@ -1341,6 +1351,17 @@ impl Workspace {
                 ws.activate_tab(id, cx)
             }))
             .on_action(cx.listener(|ws, _: &Back, _, cx| ws.go_history(true, cx)))
+            // Mouse side buttons (XButton1 / XButton2): back and forward, anywhere in the window.
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|ws, _, _, cx| {
+                if let Some(back) = mouse_history(MouseButton::Navigate(NavigationDirection::Back)) {
+                    ws.go_history(back, cx);
+                }
+            }))
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|ws, _, _, cx| {
+                if let Some(back) = mouse_history(MouseButton::Navigate(NavigationDirection::Forward)) {
+                    ws.go_history(back, cx);
+                }
+            }))
             .on_action(cx.listener(|ws, _: &Forward, _, cx| ws.go_history(false, cx)))
             .on_action(cx.listener(|ws, _: &Up, _, cx| ws.go_up(cx)))
             .on_action(cx.listener(|ws, _: &Refresh, _, cx| ws.refresh(cx)))
@@ -1619,3 +1640,16 @@ impl Render for Workspace {
     }
 }
 
+
+#[cfg(test)]
+mod mouse_tests {
+    use super::*;
+
+    #[test]
+    fn side_buttons_go_back_and_forward() {
+        assert_eq!(mouse_history(MouseButton::Navigate(NavigationDirection::Back)), Some(true));
+        assert_eq!(mouse_history(MouseButton::Navigate(NavigationDirection::Forward)), Some(false));
+        assert_eq!(mouse_history(MouseButton::Left), None);
+        assert_eq!(mouse_history(MouseButton::Middle), None);
+    }
+}
