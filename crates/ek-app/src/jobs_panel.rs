@@ -207,41 +207,94 @@ impl Workspace {
         }))
     }
 
-    /// "N items already exist here" — one answer for all of them.
+    /// One clashing item: the incoming and the existing one side by side, with size
+    /// and date, like the Windows dialog. Asked one at a time (or once for the rest).
     pub fn render_conflict(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::modal::{Btn, actions, button, modal, title};
         use crate::workspace::ConflictChoice as C;
+        use ek_core::conflict::Age;
         let c = self.conflict.as_ref()?;
+        let clash = c.plan.clashes.get(c.cursor)?;
         let t = tokens(cx).clone();
-        let n = c.conflicts.len();
-        let dest = c.op.dest.as_deref().map(crate::platform::display_name).unwrap_or_default();
-        let names: Vec<String> = c.conflicts.iter().take(6).filter_map(|(s, _)| s.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
-        let more = n.saturating_sub(names.len());
+        let total = c.plan.clashes.len();
+        let name = clash.target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let dir = clash.target.parent().map(crate::platform::display_name).unwrap_or_default();
+        let noun = if clash.target_info.is_dir { "Folder" } else { "Plik" };
+        let age = clash.age();
+        let line = |what: &'static str, info: &ek_core::conflict::Info, note: Option<&'static str>| {
+            let when = info
+                .modified
+                .map(|m| chrono::DateTime::<chrono::Local>::from(m).format("%d.%m.%Y %H:%M").to_string())
+                .unwrap_or_default();
+            let size = if info.is_dir { "folder".to_string() } else { ek_core::format_size(info.size) };
+            div()
+                .flex()
+                .flex_col()
+                .p(t.spacing)
+                .rounded(t.radius)
+                .bg(t.hover)
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(what))
+                .child(div().text_color(t.text_muted).child(format!("{size} · {when}")))
+                .when_some(note, |d, n| d.child(div().text_color(t.accent).child(n)))
+        };
+        let (new_note, old_note) = match age {
+            Age::Newer => (Some("nowszy"), Some("starszy")),
+            Age::Older => (Some("starszy"), Some("nowszy")),
+            Age::Same => (Some("ta sama data"), None),
+            Age::Unknown => (None, None),
+        };
         let pick = |id: &'static str, label: &'static str, kind: Btn, choice: C| {
             button(id, label, kind, &t).on_click(cx.listener(move |ws, _, _, cx| ws.resolve_conflict(choice, cx)))
         };
+        let all = c.apply_all;
+        let remaining = total - c.cursor;
         let body = div()
             .flex()
             .flex_col()
             .gap(t.spacing)
-            .child(title(format!("{n} {} już istnieje w „{dest}”", crate::workspace::elements(n)), &t))
+            .child(title(format!("{noun} „{name}” już istnieje w „{dir}”"), &t))
+            .child(line("Nowy (kopiowany / przenoszony)", &clash.src_info, new_note))
+            .child(line("Istniejący", &clash.target_info, old_note))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
+                    .text_size(t.font_size * 0.9)
                     .text_color(t.text_muted)
-                    .children(names.into_iter().map(|n| div().truncate().child(format!("• {n}"))))
-                    .when(more > 0, |d| d.child(format!("…i {more} więcej"))),
+                    .child("„Zastąp” przenosi stary element do Kosza, więc można go odzyskać."),
             )
-            .child(div().text_size(t.font_size * 0.9).text_color(t.text_muted).child("„Zastąp” przenosi stare pliki do Kosza, więc można je odzyskać."))
+            .when(remaining > 1, |d| {
+                d.child(
+                    div()
+                        .id("conf-all")
+                        .flex()
+                        .items_center()
+                        .gap(t.spacing)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|ws, _, _, cx| ws.toggle_conflict_all(cx)))
+                        .child(
+                            div()
+                                .size(t.font_size * 1.2)
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .rounded(t.radius / 2.)
+                                .border_1()
+                                .border_color(if all { t.accent } else { t.border })
+                                .when(all, |d| d.bg(t.accent).text_color(t.accent_text))
+                                .child(if all { "✓" } else { "" }),
+                        )
+                        .child(format!("Zastosuj do wszystkich pozostałych ({} z {total})", remaining)),
+                )
+            })
             .child(
                 actions()
                     .child(pick("conf-cancel", "Anuluj", Btn::Plain, C::Cancel))
                     .child(pick("conf-both", "Zachowaj oba", Btn::Plain, C::KeepBoth))
                     .child(pick("conf-skip", "Pomiń", Btn::Plain, C::Skip))
+                    .child(pick("conf-newer", "Tylko nowsze", Btn::Plain, C::IfNewer))
                     .child(pick("conf-replace", "Zastąp", Btn::Primary, C::Replace)),
             );
-        Some(modal("conflict", anim::key(n), px(460.), &t, body))
+        Some(modal("conflict", anim::key(c.cursor), px(520.), &t, body))
     }
 
     pub fn render_confirm(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

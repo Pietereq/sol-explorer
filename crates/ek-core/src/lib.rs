@@ -7,6 +7,7 @@ pub const DISPLAY_NAME: &str = "Sol Explorer";
 pub mod archive;
 pub mod cancel;
 pub mod compare;
+pub mod conflict;
 pub mod cut;
 pub mod deep;
 pub mod dual;

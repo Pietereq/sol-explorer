@@ -132,7 +132,7 @@ impl Labels {
                     let (k, prefix) = (key(src), format!("{}\\", key(src)));
                     self.items.retain(|x, _| *x != k && !x.starts_with(&prefix));
                 }
-                OpKind::Copy | OpKind::NewFolder { .. } => {}
+                OpKind::Copy | OpKind::NewFolder { .. } | OpKind::RemoveEmptyDirs => {}
             }
         }
         self.items.len() != before || self.items != snapshot

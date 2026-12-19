@@ -67,7 +67,13 @@ pub struct JobInfo {
 pub struct ConflictAsk {
     pub op: Op,
     pub label: String,
-    pub conflicts: Vec<(PathBuf, PathBuf)>,
+    pub plan: ek_core::conflict::Plan,
+    /// One slot per clash; `None` until answered.
+    pub answers: Vec<Option<ek_core::conflict::Resolution>>,
+    /// The clash being asked about.
+    pub cursor: usize,
+    /// "Do this for all remaining" checkbox.
+    pub apply_all: bool,
 }
 
 /// Which way a mouse button moves through history: `Some(true)` back, `Some(false)`
@@ -88,6 +94,8 @@ pub enum ConflictChoice {
     Replace,
     Skip,
     KeepBoth,
+    /// Replace when the incoming item is newer, else skip.
+    IfNewer,
     Cancel,
 }
 
@@ -759,14 +767,39 @@ impl Workspace {
     pub fn submit(&mut self, op: Op, label: String) {
         if matches!(op.kind, OpKind::Copy | OpKind::Move) {
             if let Some(dest) = op.dest.as_deref() {
-                let conflicts = ek_core::conflicts(&op.sources, dest);
-                if !conflicts.is_empty() {
-                    self.conflict = Some(ConflictAsk { op, label, conflicts });
+                let plan = ek_core::conflict::scan(&op.sources, dest, 50_000);
+                if !plan.clashes.is_empty() {
+                    let answers = vec![None; plan.clashes.len()];
+                    self.conflict = Some(ConflictAsk { op, label, plan, answers, cursor: 0, apply_all: false });
+                    return;
+                }
+                if plan.has_merges() {
+                    // Folders meeting folders merge, like Windows does; nothing to ask.
+                    self.submit_plan(&op, &label, &plan, &[]);
                     return;
                 }
             }
         }
         self.submit_now(op, label);
+    }
+
+    fn submit_plan(&mut self, op: &Op, label: &str, plan: &ek_core::conflict::Plan, answers: &[ek_core::conflict::Resolution]) {
+        let ops = ek_core::conflict::expand(&op.kind, plan, answers);
+        for (i, o) in ops.into_iter().enumerate() {
+            let l = match o.kind {
+                OpKind::Recycle => {
+                    let n = o.sources.len();
+                    format!("Do Kosza: {n} {}", elements(n))
+                }
+                OpKind::RemoveEmptyDirs => format!("Porządkowanie: {label}"),
+                _ if i == 0 => label.to_string(),
+                _ => match o.dest.as_deref().and_then(|d| d.file_name()) {
+                    Some(n) => format!("Scalanie: {}", n.to_string_lossy()),
+                    None => label.to_string(),
+                },
+            };
+            self.submit_now(o, l);
+        }
     }
 
     pub fn submit_now(&mut self, op: Op, label: String) {
@@ -788,29 +821,40 @@ impl Workspace {
         });
     }
 
-    /// The user's answer to the conflict dialog.
+    /// The user's answer to the conflict dialog: for the item being asked about, or
+    /// for every one left when "apply to all" is ticked.
     pub fn resolve_conflict(&mut self, choice: ConflictChoice, cx: &mut Context<Self>) {
-        let Some(ask) = self.conflict.take() else { return };
-        match choice {
-            ConflictChoice::Cancel => {}
-            ConflictChoice::KeepBoth => self.submit_now(ask.op, ask.label),
-            ConflictChoice::Skip => {
-                let mut op = ask.op;
-                op.sources.retain(|s| !ask.conflicts.iter().any(|(c, _)| c == s));
-                if !op.sources.is_empty() {
-                    self.submit_now(op, ask.label);
-                }
-            }
-            ConflictChoice::Replace => {
-                // Old files go to the Recycle Bin first (same destination volume =
-                // same worker, so they run in this order).
-                let old: Vec<PathBuf> = ask.conflicts.iter().map(|(_, t)| t.clone()).collect();
-                let n = old.len();
-                self.submit_now(Op { kind: OpKind::Recycle, sources: old, dest: None }, format!("Do Kosza: {n} {}", elements(n)));
-                self.submit_now(ask.op, ask.label);
-            }
+        use ek_core::conflict::Resolution as R;
+        let Some(mut ask) = self.conflict.take() else { return };
+        if choice == ConflictChoice::Cancel {
+            cx.notify();
+            return;
+        }
+        let decide = |c: &ek_core::conflict::Clash| match choice {
+            ConflictChoice::Replace => R::Replace,
+            ConflictChoice::Skip => R::Skip,
+            ConflictChoice::IfNewer => c.if_newer(),
+            _ => R::KeepBoth,
+        };
+        let end = if ask.apply_all { ask.answers.len() } else { (ask.cursor + 1).min(ask.answers.len()) };
+        for i in ask.cursor..end {
+            ask.answers[i] = Some(decide(&ask.plan.clashes[i]));
+        }
+        ask.cursor = end;
+        if ask.cursor < ask.answers.len() {
+            self.conflict = Some(ask);
+        } else {
+            let answers: Vec<R> = ask.answers.iter().map(|a| a.unwrap_or(R::KeepBoth)).collect();
+            self.submit_plan(&ask.op, &ask.label, &ask.plan, &answers);
         }
         cx.notify();
+    }
+
+    pub fn toggle_conflict_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = self.conflict.as_mut() {
+            c.apply_all = !c.apply_all;
+            cx.notify();
+        }
     }
 
     pub fn retry_job(&mut self, id: u64, cx: &mut Context<Self>) {

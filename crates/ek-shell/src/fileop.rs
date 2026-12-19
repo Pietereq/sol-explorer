@@ -17,7 +17,7 @@ pub(crate) fn route(op: &Op) -> Route {
     let long = |p: &Path| p.as_os_str().len() >= LONG;
     let any_long = op.sources.iter().any(|p| long(p)) || op.dest.as_deref().is_some_and(long);
     match &op.kind {
-        OpKind::Rename { .. } | OpKind::NewFolder { .. } => Route::Std,
+        OpKind::Rename { .. } | OpKind::NewFolder { .. } | OpKind::RemoveEmptyDirs => Route::Std,
         OpKind::Recycle => Route::Shell,
         OpKind::DeletePermanent | OpKind::Copy if any_long => Route::Std,
         OpKind::DeletePermanent | OpKind::Copy => Route::Shell,

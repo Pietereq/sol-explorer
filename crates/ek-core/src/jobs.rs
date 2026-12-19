@@ -18,6 +18,9 @@ pub enum OpKind {
     DeletePermanent,
     Rename { new_name: String },
     NewFolder { name: String },
+    /// Remove these folders, deepest first, but only the ones that are empty (never
+    /// recursive; best effort). Cleans up after a merged move.
+    RemoveEmptyDirs,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +62,7 @@ pub fn affected_dirs(op: &Op) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = match op.kind {
         OpKind::Copy | OpKind::NewFolder { .. } => op.dest.iter().cloned().collect(),
         OpKind::Move => parents().chain(op.dest.iter().cloned()).collect(),
-        OpKind::Recycle | OpKind::DeletePermanent | OpKind::Rename { .. } => parents().collect(),
+        OpKind::Recycle | OpKind::DeletePermanent | OpKind::Rename { .. } | OpKind::RemoveEmptyDirs => parents().collect(),
     };
     let mut seen = std::collections::HashSet::new();
     v.retain(|p| seen.insert(p.clone()));
@@ -113,6 +116,13 @@ impl FileOpBackend for StdBackend {
                         }
                         Err(e) => return Err(io_msg("Nie można przenieść", src, e)),
                     }
+                }
+                Ok(())
+            }
+            OpKind::RemoveEmptyDirs => {
+                for src in &op.sources {
+                    // Plain remove_dir: refuses a folder that still has anything in it.
+                    let _ = std::fs::remove_dir(src);
                 }
                 Ok(())
             }
