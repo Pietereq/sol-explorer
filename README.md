@@ -43,11 +43,11 @@ i uruchamia ponownie. Ręcznie: **Ustawienia → Integracja → Aktualizacje →
 | 🏷️ **Kolorowe tagi** | Na plikach i folderach, z listą w pasku bocznym; idą za plikiem przy zmianie nazwy i przenoszeniu. |
 | ✏️ **Masowa zmiana nazw** | `F2` przy kilku plikach: szablon `{name}` `{n}` `{date}` `{ext}`, znajdź i zamień, wielkość liter, podgląd na żywo. |
 | 📦 **Kolejka kopiowania** | Pauza i wznawianie, konflikty raz dla wszystkich, ponowienie po błędzie, prędkość, „kto blokuje plik” z zamykaniem programu. |
-| 🗜️ **ZIP i 7z jak foldery** | Wchodzenie do archiwum dwuklikiem, otwieranie plików ze środka, kopiowanie i wypakowywanie. |
+| 🗜️ **Archiwa** | ZIP, RAR, 7z, tar (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`) oraz `.gz`, `.bz2`, `.xz`, `.zst`: wchodzenie do archiwum dwuklikiem jak do folderu i wypakowywanie z menu prawego przycisku (**Wypakuj tutaj**, **Wypakuj do „nazwa\\”**, do drugiego panelu, **Wypakuj do…**), z paskiem postępu, pauzą i anulowaniem. |
 | 🧬 **Duplikaty i porównanie** | Wyszukiwanie identycznych plików (po zawartości) i porównywanie dwóch folderów. |
 | 📏 **Rozmiary folderów** | Liczone w tle, najpierw dla widocznych wierszy; dyski sieciowe i wymienne na żądanie. |
 | 🎨 **Wygląd** | Kilkanaście motywów (także szklane i OLED), edytor wyglądu i układu, widoki jak w Windows, grupowanie, okienko podglądu. |
-| ⌨️ **Skróty** | Zgodne z Eksploratorem Windows i do zmiany w ustawieniach. |
+| ⌨️ **Skróty i mysz** | Zgodne z Eksploratorem Windows i do zmiany w ustawieniach; boczne przyciski myszy cofają i idą dalej; wycięte pliki są półprzezroczyste do wklejenia. |
 | 🪄 **Integracja z Windows** | Foldery i `Win+E` mogą otwierać Sol Explorer; pełne menu kontekstowe Windows, schowek i przeciąganie do innych programów. |
 
 Wygląd inspirowany [Arke](https://github.com/Koimsurai/Arke), ale to w całości własny kod: nic nie jest skopiowane z Arke.
