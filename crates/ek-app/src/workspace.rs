@@ -59,6 +59,8 @@ pub struct JobInfo {
     /// Programs holding the files open (looked up after a failure).
     pub lockers: Vec<ek_shell::locks::Locker>,
     pub cancelled: bool,
+    /// Set for archive extraction (runs outside the file-operation queue).
+    pub extract: Option<crate::archive_ui::ExtractRun>,
 }
 
 /// Names already taken at the destination: asked once for all of them.
@@ -768,6 +770,7 @@ impl Workspace {
             paused: false,
             lockers: Vec::new(),
             cancelled: false,
+            extract: None,
         });
     }
 
@@ -799,6 +802,10 @@ impl Workspace {
     pub fn retry_job(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(i) = self.job_list.iter().position(|j| j.id == id) else { return };
         let j = self.job_list.remove(i);
+        if let Some(run) = j.extract {
+            self.extract_job(run.file, run.inners, run.dest, j.label, cx, |_, _, _| {});
+            return;
+        }
         self.submit(j.op, j.label);
         cx.notify();
     }
@@ -806,7 +813,11 @@ impl Workspace {
     pub fn toggle_pause(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(j) = self.job_list.iter_mut().find(|j| j.id == id) {
             j.paused = !j.paused;
-            self.jobs.set_paused(id, j.paused);
+            match &j.extract {
+                Some(run) if j.paused => run.cancel.pause(),
+                Some(run) => run.cancel.resume(),
+                None => self.jobs.set_paused(id, j.paused),
+            }
         }
         cx.notify();
     }
@@ -894,7 +905,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn finish_job(&mut self, id: u64, error: Option<String>, dirs: Vec<PathBuf>, cx: &mut Context<Self>) {
+    pub(crate) fn finish_job(&mut self, id: u64, error: Option<String>, dirs: Vec<PathBuf>, cx: &mut Context<Self>) {
         let mut done_op = None;
         if let Some(j) = self.job_list.iter_mut().find(|j| j.id == id) {
             j.finished_at = Some(Instant::now());

@@ -48,7 +48,7 @@ impl Workspace {
         };
         if self.current_archive().is_some() {
             // Out of an archive: extract into the other pane's folder.
-            self.extract_to(dest, _cx);
+            self.extract_to(dest, None, _cx);
             return;
         }
         let sources = self.selected_paths();

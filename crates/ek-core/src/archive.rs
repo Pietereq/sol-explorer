@@ -263,6 +263,12 @@ fn list_7z(file: &Path) -> io::Result<Vec<ArcItem>> {
         .collect())
 }
 
+/// "Extract here": a lone top-level item goes straight into the folder (no wrapper
+/// folder around one folder); several items get a folder named after the archive.
+pub fn needs_own_folder(items: &[ArcItem]) -> bool {
+    children(items, "").len() != 1
+}
+
 /// Inside paths that extract the whole archive (its top-level items).
 pub fn whole(items: &[ArcItem]) -> Vec<String> {
     children(items, "").iter().map(|i| i.path.clone()).collect()
@@ -307,7 +313,7 @@ pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken
         Some(Format::Zip) => {
             let mut z = zip::ZipArchive::new(std::fs::File::open(file)?).map_err(io::Error::other)?;
             for i in 0..z.len() {
-                if cancel.is_cancelled() {
+                if cancel.checkpoint() {
                     return Err(io::Error::new(io::ErrorKind::Interrupted, "Anulowano"));
                 }
                 let mut f = z.by_index(i).map_err(lib_err)?;
@@ -320,7 +326,7 @@ pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken
             let mut r = sevenz_rust2::ArchiveReader::open(file, sevenz_rust2::Password::empty()).map_err(io::Error::other)?;
             let mut failed: Option<io::Error> = None;
             r.for_each_entries(|e, data| {
-                if cancel.is_cancelled() {
+                if cancel.checkpoint() {
                     failed = Some(io::Error::new(io::ErrorKind::Interrupted, "Anulowano"));
                     return Ok(false);
                 }
@@ -340,7 +346,7 @@ pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken
         Some(Format::Rar) => {
             let mut a = unrar::Archive::new(file).open_for_processing().map_err(rar_err)?;
             while let Some(h) = a.read_header().map_err(rar_err)? {
-                if cancel.is_cancelled() {
+                if cancel.checkpoint() {
                     return Err(cancelled());
                 }
                 let e = h.entry();
@@ -366,7 +372,7 @@ pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken
         Some(Format::Tar(c)) => {
             let mut a = tar::Archive::new(decompress(file, c)?);
             for e in a.entries()? {
-                if cancel.is_cancelled() {
+                if cancel.checkpoint() {
                     return Err(cancelled());
                 }
                 let mut e = e?;
@@ -573,6 +579,15 @@ mod tests {
         let crypted = list(&fixture("crypted.rar"), 0).unwrap();
         let err = extract(&fixture("crypted.rar"), &whole(&crypted), d.path(), &CancelToken::new(), &AtomicU64::new(0)).unwrap_err();
         assert!(err.to_string().contains("hasłem"), "{err}");
+    }
+
+    #[test]
+    fn extract_here_wraps_only_several_items() {
+        let it = |p: &str, d: bool| ArcItem { path: p.into(), is_dir: d, size: 0, modified: None };
+        assert!(!needs_own_folder(&[it("Projekt", true), it("Projekt/a.txt", false)]), "one folder inside");
+        assert!(!needs_own_folder(&[it("film.mkv", false)]), "one file");
+        assert!(needs_own_folder(&[it("a.txt", false), it("b.txt", false)]));
+        assert!(needs_own_folder(&[it("docs", true), it("docs/x", false), it("readme.txt", false)]));
     }
 
     #[test]

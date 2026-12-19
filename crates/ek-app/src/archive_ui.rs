@@ -5,6 +5,27 @@ use ek_core::virt::Virtual;
 use ek_core::{CancelToken, Entry};
 use gpui::Context;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Extraction jobs get ids far from the file-operation queue's.
+static NEXT_EXTRACT_ID: AtomicU64 = AtomicU64::new(1 << 40);
+
+/// What an extraction job needs to run, show progress, pause and retry.
+#[derive(Clone, Debug)]
+pub struct ExtractRun {
+    pub file: PathBuf,
+    pub inners: Vec<String>,
+    pub dest: PathBuf,
+    pub cancel: CancelToken,
+    pub done: Arc<AtomicU64>,
+    pub total: Arc<AtomicU64>,
+}
+
+fn file_label(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
 
 /// (archive, inside path) of an item listed inside an archive.
 pub fn archive_item(p: &Path) -> Option<(PathBuf, String)> {
@@ -44,7 +65,8 @@ impl Workspace {
             return false; // a folder inside: plain navigation to its virtual path
         }
         let dest = temp_dir_for(&file);
-        self.extract_then(file, vec![inner], dest, cx, |_, out, cx| {
+        let label = format!("Otwieranie z „{}”", file_label(&file));
+        self.extract_job(file, vec![inner], dest, label, cx, |_, out, cx| {
             if let Some(p) = out.first() {
                 crate::workspace::open_bg(p.clone(), cx);
             }
@@ -52,27 +74,93 @@ impl Workspace {
         true
     }
 
-    /// Extract in the background, then run `then` with the top-level paths written.
-    pub fn extract_then(
+    /// Extract as a job in the jobs panel (progress, pause, cancel, retry), then run
+    /// `then` with the top-level paths written.
+    pub fn extract_job(
         &mut self,
         file: PathBuf,
         inners: Vec<String>,
         dest: PathBuf,
+        label: String,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Workspace, Vec<PathBuf>, &mut Context<Self>) + 'static,
     ) {
-        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let task = cx.background_spawn(async move {
-            std::fs::create_dir_all(&dest)?;
-            ek_core::archive::extract(&file, &inners, &dest, &CancelToken::new())
+        let id = NEXT_EXTRACT_ID.fetch_add(1, Ordering::Relaxed);
+        let run = ExtractRun {
+            file: file.clone(),
+            inners: inners.clone(),
+            dest: dest.clone(),
+            cancel: CancelToken::new(),
+            done: Arc::new(AtomicU64::new(0)),
+            total: Arc::new(AtomicU64::new(0)),
+        };
+        self.job_list.push(crate::workspace::JobInfo {
+            id,
+            label,
+            total: None,
+            done: 0,
+            current: file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            finished_at: None,
+            error: None,
+            op: ek_core::Op { kind: ek_core::OpKind::Copy, sources: vec![file.clone()], dest: Some(dest.clone()) },
+            started_at: Instant::now(),
+            paused: false,
+            lockers: Vec::new(),
+            cancelled: false,
+            extract: Some(run.clone()),
         });
+        cx.notify();
+        let work = {
+            let run = run.clone();
+            cx.background_spawn(async move {
+                // Sizes first, for the progress bar (archives list quickly).
+                if let Ok(items) = ek_core::archive::list(&run.file, 0) {
+                    let total: u64 = items
+                        .iter()
+                        .filter(|i| run.inners.iter().any(|r| i.path == *r || i.path.starts_with(&format!("{r}/"))))
+                        .map(|i| i.size)
+                        .sum();
+                    run.total.store(total, Ordering::Relaxed);
+                }
+                std::fs::create_dir_all(&run.dest)?;
+                ek_core::archive::extract(&run.file, &run.inners, &run.dest, &run.cancel, &run.done)
+            })
+        };
+        // Progress into the job row while it runs.
+        let (done, total) = (run.done.clone(), run.total.clone());
         self._bg.push(cx.spawn(async move |this, cx| {
-            let res = task.await;
-            let _ = this.update(cx, |ws, cx| match res {
-                Ok(out) => then(ws, out, cx),
-                Err(e) => {
-                    ws.warnings.push(format!("Nie udało się wypakować z „{name}”: {e}"));
+            loop {
+                cx.background_executor().timer(Duration::from_millis(200)).await;
+                let alive = this.update(cx, |ws, cx| {
+                    let Some(j) = ws.job_list.iter_mut().find(|j| j.id == id) else { return false };
+                    if j.finished_at.is_some() {
+                        return false;
+                    }
+                    j.done = done.load(Ordering::Relaxed);
+                    j.total = Some(total.load(Ordering::Relaxed)).filter(|&t| t > 0);
                     cx.notify();
+                    true
+                });
+                if !matches!(alive, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+        let reload: Vec<PathBuf> = [Some(dest.clone()), dest.parent().map(Path::to_path_buf)].into_iter().flatten().collect();
+        self._bg.push(cx.spawn(async move |this, cx| {
+            let res = work.await;
+            let _ = this.update(cx, |ws, cx| {
+                let cancelled = run.cancel.is_cancelled();
+                if let Some(j) = ws.job_list.iter_mut().find(|j| j.id == id) {
+                    j.done = run.done.load(Ordering::Relaxed);
+                    j.cancelled = cancelled;
+                }
+                match res {
+                    Ok(out) => {
+                        ws.finish_job(id, None, reload, cx);
+                        then(ws, out, cx);
+                    }
+                    Err(e) => ws.finish_job(id, Some(if cancelled { "Anulowano".into() } else { e.to_string() }), reload, cx),
                 }
             });
         }));
@@ -96,7 +184,8 @@ impl Workspace {
             return false;
         }
         let Some((file, inners)) = self.selected_in_archive() else { return true };
-        self.extract_then(file.clone(), inners, temp_dir_for(&file), cx, |ws, out, _| {
+        let label = format!("Kopiowanie z „{}”", file_label(&file));
+        self.extract_job(file.clone(), inners, temp_dir_for(&file), label, cx, |ws, out, _| {
             if let Err(e) = ek_shell::clipboard_set_files(&out, false) {
                 ws.warnings.push(e);
             }
@@ -104,31 +193,54 @@ impl Workspace {
         true
     }
 
-    /// Extract the selection (or, outside an archive, the selected archives) into `dest`.
-    pub fn extract_to(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
+    /// Extract the selection inside an archive, or the selected archives, into `dest`.
+    /// Whole archives: `own_folder` true puts each into a folder named after it,
+    /// `None` decides per archive (one item inside goes straight in, see "Wypakuj tutaj").
+    pub fn extract_to(&mut self, dest: PathBuf, own_folder: Option<bool>, cx: &mut Context<Self>) {
         if let Some((file, inners)) = self.selected_in_archive() {
-            self.extract_then(file, inners, dest.clone(), cx, move |ws, _, cx| ws.reload_dir(&dest, cx));
+            let label = format!("Wypakowywanie z „{}”", file_label(&file));
+            self.extract_job(file, inners, dest, label, cx, |_, _, _| {});
             return;
         }
-        // Whole archives: each into a folder named after it, next to it or in `dest`.
-        for a in self.selected_paths().into_iter().filter(|p| ek_core::archive::is_archive(p)) {
-            let stem = a.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "archiwum".into());
-            let Ok(items) = ek_core::archive::list(&a, 0) else { continue };
-            let top: Vec<String> = ek_core::archive::children(&items, "").iter().map(|i| i.path.clone()).collect();
-            let target = dest.join(ek_core::unique_name(&dest, &stem));
-            let reload = dest.clone();
-            self.extract_then(a, top, target, cx, move |ws, _, cx| ws.reload_dir(&reload, cx));
+        for a in self.selected_paths().into_iter().filter(|p| ek_core::archive::is_archive(p) && p.is_file()) {
+            let items = match ek_core::archive::list(&a, 0) {
+                Ok(items) => items,
+                Err(e) => {
+                    self.warnings.push(format!("Nie można otworzyć „{}”: {e}", file_label(&a)));
+                    continue;
+                }
+            };
+            let top = ek_core::archive::whole(&items);
+            let wrap = own_folder.unwrap_or_else(|| {
+                // One item inside, and nothing of that name here yet: straight in.
+                ek_core::archive::needs_own_folder(&items) || top.first().is_some_and(|t| dest.join(t).exists())
+            });
+            let target = if wrap { dest.join(ek_core::unique_name(&dest, &ek_core::archive::stem_name(&a))) } else { dest.clone() };
+            let label = format!("Wypakowywanie „{}”", file_label(&a));
+            self.extract_job(a, top, target, label, cx, |_, _, _| {});
         }
+        cx.notify();
     }
 
-    /// Where "Wypakuj tutaj" puts things: the folder holding the archive.
-    pub fn extract_here(&mut self, cx: &mut Context<Self>) {
+    /// "Wypakuj do…": ask for a folder (Windows dialog), then extract there.
+    pub fn extract_pick(&mut self, cx: &mut Context<Self>) {
+        let start = Some(self.current_dir()).filter(|d| !d.as_os_str().is_empty() && !ek_core::virt::is_virtual(d));
+        let task = cx.background_spawn(async move { ek_shell::pick::pick_folder("Wypakuj do folderu", start.as_deref()) });
+        self._bg.push(cx.spawn(async move |this, cx| {
+            if let Some(dest) = task.await {
+                let _ = this.update(cx, |ws, cx| ws.extract_to(dest, None, cx));
+            }
+        }));
+    }
+
+    /// "Wypakuj tutaj": next to the archive (in its folder).
+    pub fn extract_here(&mut self, own_folder: Option<bool>, cx: &mut Context<Self>) {
         let dest = match self.current_archive() {
             Some(f) => f.parent().map(Path::to_path_buf),
             None => Some(self.current_dir()),
         };
         if let Some(d) = dest.filter(|d| !d.as_os_str().is_empty() && !ek_core::virt::is_virtual(d)) {
-            self.extract_to(d, cx);
+            self.extract_to(d, own_folder, cx);
         }
     }
 
@@ -221,20 +333,45 @@ impl Workspace {
         let in_archive = self.current_archive().is_some();
         let archives = !in_archive && paths.iter().any(|p| ek_core::archive::is_archive(p) && p.is_file());
         if in_archive || archives {
+            let n_arch = paths.iter().filter(|p| ek_core::archive::is_archive(p)).count();
             out.push(
                 menu_item("m-extract-here", if in_archive { "Wypakuj obok archiwum" } else { "Wypakuj tutaj" }, t)
                     .on_click(cx.listener(|ws, _, _, cx| {
                         ws.menu = None;
-                        ws.extract_here(cx);
+                        ws.extract_here(None, cx);
                     }))
                     .into_any_element(),
             );
+            if archives {
+                let label = match paths.iter().find(|p| ek_core::archive::is_archive(p)) {
+                    Some(a) if n_arch == 1 => format!("Wypakuj do „{}\\”", ek_core::archive::stem_name(a)),
+                    _ => "Wypakuj każde do osobnego folderu".into(),
+                };
+                out.push(
+                    menu_item("m-extract-folder", label, t)
+                        .on_click(cx.listener(|ws, _, _, cx| {
+                            ws.menu = None;
+                            ws.extract_here(Some(true), cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
             if let Some(dest) = self.other_pane_dir() {
                 out.push(
                     menu_item("m-extract-other", "Wypakuj do drugiego panelu", t)
                         .on_click(cx.listener(move |ws, _, _, cx| {
                             ws.menu = None;
-                            ws.extract_to(dest.clone(), cx);
+                            ws.extract_to(dest.clone(), None, cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
+            if cfg!(windows) {
+                out.push(
+                    menu_item("m-extract-pick", "Wypakuj do…", t)
+                        .on_click(cx.listener(|ws, _, _, cx| {
+                            ws.menu = None;
+                            ws.extract_pick(cx);
                         }))
                         .into_any_element(),
                 );

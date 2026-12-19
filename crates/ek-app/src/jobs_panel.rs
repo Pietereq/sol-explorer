@@ -102,8 +102,12 @@ impl Workspace {
                             .child(
                                 crate::modal::link(SharedString::from(format!("job-cancel-{id}")), "Anuluj", &t)
                                     .on_click(cx.listener(move |ws, _, _, cx| {
-                                        ws.jobs.set_paused(id, false);
-                                        ws.jobs.cancel(id);
+                                        if let Some(run) = ws.job_list.iter().find(|j| j.id == id).and_then(|j| j.extract.as_ref()) {
+                                            run.cancel.cancel();
+                                        } else {
+                                            ws.jobs.set_paused(id, false);
+                                            ws.jobs.cancel(id);
+                                        }
                                         cx.notify();
                                     })),
                             )

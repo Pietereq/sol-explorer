@@ -27,6 +27,7 @@ pub mod open;
 pub mod locks;
 pub mod pool;
 pub mod shortcuts;
+pub mod pick;
 pub mod thumbnail;
 pub mod update;
 pub mod win_e_filter;
