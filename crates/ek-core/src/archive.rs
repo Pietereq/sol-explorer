@@ -1,11 +1,12 @@
-//! ZIP and 7z archives browsed like folders: listing (folders implied by paths are
-//! added), the children of one folder inside, and extracting chosen items safely
-//! (names that would escape the target folder are skipped).
+//! Archives browsed like folders and extracted: ZIP, 7z, RAR, tar (plain, .gz, .bz2,
+//! .xz, .zst) and single compressed files (.gz, .bz2, .xz, .zst). Listing adds the
+//! folders implied by paths; extracting skips names that would escape the target.
 
 use crate::CancelToken;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -24,16 +25,152 @@ impl ArcItem {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Comp {
+    None,
+    Gz,
+    Bz2,
+    Xz,
+    Zst,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Format {
     Zip,
     SevenZ,
+    Rar,
+    Tar(Comp),
+    /// One compressed file (`notes.txt.gz`).
+    Single(Comp),
+}
+
+/// (ending, format), longest endings first so `.tar.gz` wins over `.gz`.
+const ENDINGS: &[(&str, Format)] = &[
+    (".tar.gz", Format::Tar(Comp::Gz)),
+    (".tar.bz2", Format::Tar(Comp::Bz2)),
+    (".tar.xz", Format::Tar(Comp::Xz)),
+    (".tar.zst", Format::Tar(Comp::Zst)),
+    (".tgz", Format::Tar(Comp::Gz)),
+    (".tbz2", Format::Tar(Comp::Bz2)),
+    (".tbz", Format::Tar(Comp::Bz2)),
+    (".txz", Format::Tar(Comp::Xz)),
+    (".tzst", Format::Tar(Comp::Zst)),
+    (".tar", Format::Tar(Comp::None)),
+    (".zip", Format::Zip),
+    (".7z", Format::SevenZ),
+    (".rar", Format::Rar),
+    (".gz", Format::Single(Comp::Gz)),
+    (".bz2", Format::Single(Comp::Bz2)),
+    (".xz", Format::Single(Comp::Xz)),
+    (".zst", Format::Single(Comp::Zst)),
+];
+
+fn file_name(p: &Path) -> String {
+    p.to_string_lossy().rsplit(['/', '\\']).next().unwrap_or_default().to_string()
+}
+
+fn split_ending(p: &Path) -> Option<(String, Format)> {
+    let name = file_name(p);
+    let low = name.to_lowercase();
+    ENDINGS
+        .iter()
+        .find(|(e, _)| low.len() > e.len() && low.ends_with(e))
+        .map(|(e, f)| (name[..name.len() - e.len()].to_string(), *f))
 }
 
 fn format_of(p: &Path) -> Option<Format> {
-    match p.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "zip" => Some(Format::Zip),
-        "7z" => Some(Format::SevenZ),
-        _ => None,
+    split_ending(p).map(|(_, f)| f)
+}
+
+/// Name for a folder holding the archive's contents: `pack.tar.gz` → `pack`.
+pub fn stem_name(p: &Path) -> String {
+    split_ending(p).map(|(stem, _)| stem).unwrap_or_else(|| file_name(p))
+}
+
+fn decompress(file: &Path, comp: Comp) -> io::Result<Box<dyn io::Read>> {
+    let f = io::BufReader::new(std::fs::File::open(file)?);
+    Ok(match comp {
+        Comp::None => Box::new(f),
+        Comp::Gz => Box::new(flate2::read::MultiGzDecoder::new(f)),
+        Comp::Bz2 => Box::new(bzip2::read::MultiBzDecoder::new(f)),
+        Comp::Xz => Box::new(lzma_rust2::XzReader::new(f, true)),
+        Comp::Zst => Box::new(ruzstd::decoding::StreamingDecoder::new(f).map_err(io::Error::other)?),
+    })
+}
+
+/// ZIP / 7z errors: a missing password in words people understand.
+fn lib_err(e: impl std::fmt::Display) -> io::Error {
+    let t = e.to_string();
+    if t.to_lowercase().contains("password") {
+        io::Error::other("Archiwum jest chronione hasłem")
+    } else {
+        io::Error::other(t)
+    }
+}
+
+/// RAR errors in words people understand.
+fn rar_err(e: unrar::error::UnrarError) -> io::Error {
+    use unrar::error::Code;
+    match e.code {
+        Code::MissingPassword | Code::BadPassword => io::Error::other("Archiwum jest chronione hasłem"),
+        Code::BadArchive | Code::UnknownFormat => io::Error::other("To nie jest poprawne archiwum RAR"),
+        Code::BadData => io::Error::other("Archiwum jest uszkodzone"),
+        _ => io::Error::other(format!("Błąd RAR: {e}")),
+    }
+}
+
+fn list_rar(file: &Path) -> io::Result<Vec<ArcItem>> {
+    let mut out = Vec::new();
+    for e in unrar::Archive::new(file).open_for_listing().map_err(rar_err)? {
+        let e = e.map_err(rar_err)?;
+        let Some(path) = clean(&e.filename.to_string_lossy()) else { continue };
+        out.push(ArcItem { path, is_dir: e.is_directory(), size: e.unpacked_size, modified: dos_time(e.file_time) });
+    }
+    Ok(out)
+}
+
+/// MS-DOS date/time (local time, 2 s steps) as RAR stores it.
+fn dos_time(t: u32) -> Option<SystemTime> {
+    let (date, time) = (t >> 16, t & 0xffff);
+    let (y, m, d) = (1980 + (date >> 9) as i64, (date >> 5) & 15, date & 31);
+    if m == 0 || d == 0 {
+        return None;
+    }
+    let s = unix_secs(y, m, d, time >> 11, (time >> 5) & 63, (time & 31) * 2);
+    (s > 0).then(|| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(s as u64))
+}
+
+fn list_tar(file: &Path, comp: Comp) -> io::Result<Vec<ArcItem>> {
+    let mut a = tar::Archive::new(decompress(file, comp)?);
+    let mut out = Vec::new();
+    for e in a.entries()? {
+        let e = e?;
+        let kind = e.header().entry_type();
+        if !(kind.is_file() || kind.is_dir()) {
+            continue;
+        }
+        let Some(path) = clean(&String::from_utf8_lossy(&e.path_bytes())) else { continue };
+        let modified = e.header().mtime().ok().filter(|&t| t > 0).map(|t| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(t));
+        out.push(ArcItem { path, is_dir: kind.is_dir(), size: e.header().size().unwrap_or(0), modified });
+    }
+    Ok(out)
+}
+
+fn single_item(file: &Path) -> ArcItem {
+    let modified = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+    ArcItem { path: stem_name(file), is_dir: false, size: 0, modified }
+}
+
+/// Counts bytes read through it (progress).
+struct Counted<'a, R> {
+    inner: R,
+    done: &'a AtomicU64,
+}
+
+impl<R: io::Read> io::Read for Counted<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.done.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
     }
 }
 
@@ -63,6 +200,9 @@ pub fn list(file: &Path, local_offset_secs: i32) -> io::Result<Vec<ArcItem>> {
     let raw = match format_of(file) {
         Some(Format::Zip) => list_zip(file, local_offset_secs)?,
         Some(Format::SevenZ) => list_7z(file)?,
+        Some(Format::Rar) => list_rar(file)?,
+        Some(Format::Tar(c)) => list_tar(file, c)?,
+        Some(Format::Single(_)) => vec![single_item(file)],
         None => return Err(io::Error::other("To nie jest obsługiwane archiwum")),
     };
     let mut all: BTreeMap<String, ArcItem> = BTreeMap::new();
@@ -123,6 +263,11 @@ fn list_7z(file: &Path) -> io::Result<Vec<ArcItem>> {
         .collect())
 }
 
+/// Inside paths that extract the whole archive (its top-level items).
+pub fn whole(items: &[ArcItem]) -> Vec<String> {
+    children(items, "").iter().map(|i| i.path.clone()).collect()
+}
+
 /// Direct children of `inner` ("" = the archive's top level).
 pub fn children<'a>(items: &'a [ArcItem], inner: &str) -> Vec<&'a ArcItem> {
     items
@@ -143,7 +288,8 @@ fn target_for(name: &str, requested: &[String], dest: &Path) -> Option<PathBuf> 
 
 /// Extract the given inside paths (folders with everything in them) into `dest`,
 /// keeping each item's own name at the top. Returns the top-level paths written.
-pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken) -> io::Result<Vec<PathBuf>> {
+/// `done` counts bytes written (for progress against the listed sizes).
+pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken, done: &AtomicU64) -> io::Result<Vec<PathBuf>> {
     let tops: Vec<PathBuf> = inners.iter().filter_map(|r| target_for(r, inners, dest)).collect();
     let write = |name: &str, is_dir: bool, data: &mut dyn io::Read| -> io::Result<()> {
         let Some(t) = target_for(name, inners, dest) else { return Ok(()) };
@@ -153,9 +299,10 @@ pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken
         if let Some(p) = t.parent() {
             std::fs::create_dir_all(p)?;
         }
-        io::copy(data, &mut std::fs::File::create(&t)?)?;
+        io::copy(&mut Counted { inner: data, done }, &mut std::fs::File::create(&t)?)?;
         Ok(())
     };
+    let cancelled = || io::Error::new(io::ErrorKind::Interrupted, "Anulowano");
     match format_of(file) {
         Some(Format::Zip) => {
             let mut z = zip::ZipArchive::new(std::fs::File::open(file)?).map_err(io::Error::other)?;
@@ -163,7 +310,7 @@ pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken
                 if cancel.is_cancelled() {
                     return Err(io::Error::new(io::ErrorKind::Interrupted, "Anulowano"));
                 }
-                let mut f = z.by_index(i).map_err(io::Error::other)?;
+                let mut f = z.by_index(i).map_err(lib_err)?;
                 let Some(name) = f.name().ok().and_then(|n| clean(&n)) else { continue };
                 let is_dir = f.is_dir();
                 write(&name, is_dir, &mut f)?;
@@ -185,9 +332,56 @@ pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken
                 }
                 Ok(true)
             })
-            .map_err(io::Error::other)?;
+            .map_err(lib_err)?;
             if let Some(e) = failed {
                 return Err(e);
+            }
+        }
+        Some(Format::Rar) => {
+            let mut a = unrar::Archive::new(file).open_for_processing().map_err(rar_err)?;
+            while let Some(h) = a.read_header().map_err(rar_err)? {
+                if cancel.is_cancelled() {
+                    return Err(cancelled());
+                }
+                let e = h.entry();
+                let target = clean(&e.filename.to_string_lossy()).and_then(|n| target_for(&n, inners, dest));
+                a = match target {
+                    Some(t) if e.is_directory() => {
+                        std::fs::create_dir_all(&t)?;
+                        h.skip().map_err(rar_err)?
+                    }
+                    Some(t) => {
+                        if let Some(p) = t.parent() {
+                            std::fs::create_dir_all(p)?;
+                        }
+                        let size = e.unpacked_size;
+                        let next = h.extract_to(&t).map_err(rar_err)?;
+                        done.fetch_add(size, Ordering::Relaxed);
+                        next
+                    }
+                    None => h.skip().map_err(rar_err)?,
+                };
+            }
+        }
+        Some(Format::Tar(c)) => {
+            let mut a = tar::Archive::new(decompress(file, c)?);
+            for e in a.entries()? {
+                if cancel.is_cancelled() {
+                    return Err(cancelled());
+                }
+                let mut e = e?;
+                let kind = e.header().entry_type();
+                if !(kind.is_file() || kind.is_dir()) {
+                    continue; // links and devices are not written
+                }
+                let Some(name) = clean(&String::from_utf8_lossy(&e.path_bytes())) else { continue };
+                write(&name, kind.is_dir(), &mut e)?;
+            }
+        }
+        Some(Format::Single(c)) => {
+            let name = stem_name(file);
+            if target_for(&name, inners, dest).is_some() {
+                write(&name, false, &mut decompress(file, c)?)?;
             }
         }
         None => return Err(io::Error::other("To nie jest obsługiwane archiwum")),
@@ -255,7 +449,7 @@ mod tests {
         let zip = make_zip(d.path());
         let out = d.path().join("out");
         std::fs::create_dir(&out).unwrap();
-        let written = extract(&zip, &["docs".into(), "readme.txt".into()], &out, &CancelToken::new()).unwrap();
+        let written = extract(&zip, &["docs".into(), "readme.txt".into()], &out, &CancelToken::new(), &AtomicU64::new(0)).unwrap();
         assert_eq!(written.len(), 2);
         assert_eq!(std::fs::read_to_string(out.join("readme.txt")).unwrap(), "hej");
         assert_eq!(std::fs::read_to_string(out.join("docs/img/b.png")).unwrap(), "bb");
@@ -263,7 +457,7 @@ mod tests {
         // From inside a folder: the item keeps only its own name.
         let out2 = d.path().join("out2");
         std::fs::create_dir(&out2).unwrap();
-        extract(&zip, &["docs/img".into()], &out2, &CancelToken::new()).unwrap();
+        extract(&zip, &["docs/img".into()], &out2, &CancelToken::new(), &AtomicU64::new(0)).unwrap();
         assert!(out2.join("img/b.png").exists());
     }
 
@@ -282,16 +476,120 @@ mod tests {
         assert_eq!(paths, ["docs", "docs/a.txt", "top.txt"]);
         let out = d.path().join("out");
         std::fs::create_dir(&out).unwrap();
-        extract(&f, &["docs".into()], &out, &CancelToken::new()).unwrap();
+        extract(&f, &["docs".into()], &out, &CancelToken::new(), &AtomicU64::new(0)).unwrap();
         assert_eq!(std::fs::read_to_string(out.join("docs/a.txt")).unwrap(), "aaaa");
         assert!(!out.join("top.txt").exists());
+    }
+
+    fn tar_bytes() -> Vec<u8> {
+        let mut b = tar::Builder::new(Vec::new());
+        for (name, data) in [("docs/a.txt", "aaaa"), ("top.txt", "t"), ("../evil.txt", "x")] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(data.len() as u64);
+            h.set_mode(0o644);
+            h.set_mtime(1_700_000_000);
+            h.set_entry_type(tar::EntryType::Regular);
+            // set_path refuses "..": write the raw name like a hostile archive would.
+            let raw = name.as_bytes();
+            h.as_old_mut().name[..raw.len()].copy_from_slice(raw);
+            h.set_cksum();
+            b.append(&h, data.as_bytes()).unwrap();
+        }
+        b.into_inner().unwrap()
+    }
+
+    fn compress(data: &[u8], comp: &str) -> Vec<u8> {
+        match comp {
+            "gz" => {
+                let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+                e.write_all(data).unwrap();
+                e.finish().unwrap()
+            }
+            "bz2" => {
+                let mut e = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+                e.write_all(data).unwrap();
+                e.finish().unwrap()
+            }
+            "xz" => {
+                let mut e = lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(1)).unwrap();
+                e.write_all(data).unwrap();
+                e.finish().unwrap()
+            }
+            "zst" => ruzstd::encoding::compress_to_vec(data, ruzstd::encoding::CompressionLevel::Fastest),
+            _ => data.to_vec(),
+        }
+    }
+
+    #[test]
+    fn tar_in_every_compression_lists_and_extracts() {
+        let d = tempfile::tempdir().unwrap();
+        for (ext, comp) in [("tar", ""), ("tar.gz", "gz"), ("tgz", "gz"), ("tar.bz2", "bz2"), ("tar.xz", "xz"), ("tar.zst", "zst")] {
+            let f = d.path().join(format!("pack.{ext}"));
+            std::fs::write(&f, compress(&tar_bytes(), comp)).unwrap();
+            assert!(is_archive(&f), "{ext}");
+            let items = list(&f, 0).unwrap();
+            let mut paths: Vec<&str> = items.iter().map(|i| i.path.as_str()).collect();
+            paths.sort();
+            assert_eq!(paths, ["docs", "docs/a.txt", "top.txt"], "{ext}: escaping names are left out");
+            assert!(items.iter().find(|i| i.path == "top.txt").unwrap().modified.is_some());
+            let out = d.path().join(format!("out-{ext}"));
+            std::fs::create_dir(&out).unwrap();
+            let done = AtomicU64::new(0);
+            extract(&f, &whole(&items), &out, &CancelToken::new(), &done).unwrap();
+            assert_eq!(std::fs::read_to_string(out.join("docs/a.txt")).unwrap(), "aaaa", "{ext}");
+            assert_eq!(done.load(Ordering::Relaxed), 5, "{ext}: bytes written");
+            assert!(!d.path().join("evil.txt").exists());
+        }
+    }
+
+    #[test]
+    fn single_compressed_file_is_one_item() {
+        let d = tempfile::tempdir().unwrap();
+        for ext in ["gz", "bz2", "xz", "zst"] {
+            let f = d.path().join(format!("notatki.txt.{ext}"));
+            std::fs::write(&f, compress(b"hej hej", ext)).unwrap();
+            let items = list(&f, 0).unwrap();
+            assert_eq!(items.len(), 1, "{ext}");
+            assert_eq!((items[0].path.as_str(), items[0].is_dir), ("notatki.txt", false));
+            let out = d.path().join(format!("o-{ext}"));
+            std::fs::create_dir(&out).unwrap();
+            extract(&f, &whole(&items), &out, &CancelToken::new(), &AtomicU64::new(0)).unwrap();
+            assert_eq!(std::fs::read_to_string(out.join("notatki.txt")).unwrap(), "hej hej", "{ext}");
+        }
+    }
+
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(name)
+    }
+
+    #[test]
+    fn rar_lists_extracts_and_reports_passwords() {
+        let items = list(&fixture("unicode.rar"), 0).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].path, "te…―st✌");
+        let d = tempfile::tempdir().unwrap();
+        let out = extract(&fixture("unicode.rar"), &whole(&items), d.path(), &CancelToken::new(), &AtomicU64::new(0)).unwrap();
+        assert!(out[0].is_file(), "{out:?}");
+        let crypted = list(&fixture("crypted.rar"), 0).unwrap();
+        let err = extract(&fixture("crypted.rar"), &whole(&crypted), d.path(), &CancelToken::new(), &AtomicU64::new(0)).unwrap_err();
+        assert!(err.to_string().contains("hasłem"), "{err}");
+    }
+
+    #[test]
+    fn names_and_folder_names() {
+        for (n, yes) in [("a.zip", true), ("a.7z", true), ("a.RAR", true), ("a.tar.gz", true), ("a.tgz", true), ("a.tbz2", true), ("a.txz", true), ("a.tar.zst", true), ("a.gz", true), ("a.txt", false), ("a.docx", false)] {
+            assert_eq!(is_archive(Path::new(n)), yes, "{n}");
+        }
+        assert_eq!(stem_name(Path::new("C:/x/Pack.v2.tar.gz")), "Pack.v2");
+        assert_eq!(stem_name(Path::new("zdjęcia.zip")), "zdjęcia");
+        assert_eq!(stem_name(Path::new("log.txt.gz")), "log.txt");
     }
 
     #[test]
     fn knows_archive_types() {
         assert!(is_archive(Path::new("a.ZIP")));
         assert!(is_archive(Path::new("a.7z")));
-        assert!(!is_archive(Path::new("a.rar")));
+
         assert_eq!(clean("a\\\\b/../c"), None);
         assert_eq!(clean("./a//b/"), Some("a/b".into()));
     }
