@@ -34,7 +34,9 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace
       - name: Windows smoke tests (ignored by default)
-        run: cargo test -p ek-shell -- --ignored
+        # The two skipped tests open windows that someone has to close.
+        timeout-minutes: 10
+        run: cargo test -p ek-shell -- --ignored --skip smoke_open_and_properties --skip smoke_shell_menu
       - name: Upload eksplorator.exe
         uses: actions/upload-artifact@v6
         with:
