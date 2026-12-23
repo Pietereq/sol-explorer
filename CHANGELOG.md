@@ -1,6 +1,6 @@
 # Changelog
 
-## Niewydane (po 0.4.2)
+## 0.5.0
 
 ### Nowe funkcje
 - **Mapa rozmiarów folderów**: kafelki pokazujące, co ile zajmuje. Menu `⋯` lub Ctrl+Shift+M; kliknięcie wchodzi w folder, prawy przycisk pokazuje element na liście.
