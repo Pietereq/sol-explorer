@@ -1157,7 +1157,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "ek-app"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1176,7 +1176,7 @@ dependencies = [
 
 [[package]]
 name = "ek-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "bzip2",
  "crossbeam-channel",
@@ -1197,7 +1197,7 @@ dependencies = [
 
 [[package]]
 name = "ek-shell"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ek-core",
  "image",
