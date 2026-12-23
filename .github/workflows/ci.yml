@@ -36,7 +36,17 @@ jobs:
       - name: Windows smoke tests (ignored by default)
         # The two skipped tests open windows that someone has to close.
         timeout-minutes: 10
-        run: cargo test -p ek-shell -- --ignored --skip smoke_open_and_properties --skip smoke_shell_menu
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test -p ek-shell --color never -- --ignored --skip smoke_open_and_properties --skip smoke_shell_menu 2>&1 | Tee-Object -FilePath smoke.log
+          $code = $LASTEXITCODE
+          # Show what failed as annotations: readable without signing in.
+          if ($code -ne 0) {
+            Get-Content smoke.log | Select-String -Pattern '^test .*FAILED|panicked' -Context 0,3 | Select-Object -First 8 | ForEach-Object { Write-Host "::error::$($_.ToString() -replace "`r?`n", ' | ')" }
+            exit 1
+          }
       - name: Upload eksplorator.exe
         uses: actions/upload-artifact@v6
         with:
