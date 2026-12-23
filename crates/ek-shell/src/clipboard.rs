@@ -147,6 +147,21 @@ pub fn clipboard_get_files() -> Option<(Vec<PathBuf>, bool)> {
     }
 }
 
+/// Empties the clipboard if it still holds exactly these files as "cut"
+/// (they have just been moved, so pasting them again could only fail).
+pub fn clipboard_clear_cut(moved: &[PathBuf]) {
+    #[cfg(windows)]
+    {
+        if clipboard_get_files().is_some_and(|(paths, cut)| cut && paths == moved) {
+            win::clear();
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = moved;
+    }
+}
+
 #[cfg(windows)]
 mod win {
     use super::*;
@@ -247,6 +262,14 @@ mod win {
             put(fmt, &effect_bytes(cut))?;
         }
         Ok(())
+    }
+
+    pub(super) fn clear() {
+        if let Ok(_guard) = open() {
+            unsafe {
+                let _ = EmptyClipboard();
+            }
+        }
     }
 
     pub(super) fn get_files() -> Option<(Vec<PathBuf>, bool)> {

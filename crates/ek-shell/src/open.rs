@@ -21,6 +21,31 @@ pub fn try_open(path: &Path) -> Result<(), String> {
     }
 }
 
+/// A terminal window in `dir`: Windows Terminal, else PowerShell.
+pub fn open_terminal(dir: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x10;
+        // wt treats ";" as "next command" even inside an argument.
+        let escaped = dir.to_string_lossy().replace(';', "\\;");
+        if std::process::Command::new("wt.exe").arg("-d").arg(escaped).spawn().is_ok() {
+            return Ok(());
+        }
+        std::process::Command::new("powershell.exe")
+            .current_dir(dir)
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .spawn()
+            .map(drop)
+            .map_err(|e| format!("Nie można otworzyć terminala: {e}"))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        Err(crate::UNSUPPORTED.into())
+    }
+}
+
 /// Shows the Windows Properties dialog for `paths` (one dialog for several
 /// items, as in Explorer). Returns at once; the dialog is modeless.
 /// Errors are dropped; see [`try_reveal_properties`].

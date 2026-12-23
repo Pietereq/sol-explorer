@@ -151,6 +151,8 @@ mod win {
 
     enum Msg {
         Progress(u64, PathBuf),
+        /// (source, where it ended up): for undo.
+        Moved(PathBuf, PathBuf),
         Done(Result<(), String>),
     }
 
@@ -170,6 +172,7 @@ mod win {
         let result = loop {
             match rx.recv() {
                 Ok(Msg::Progress(d, p)) => progress(d, &p),
+                Ok(Msg::Moved(from, to)) => ek_core::jobs::record_result(&from, &to),
                 Ok(Msg::Done(r)) => break r,
                 Err(_) => break Err("Błąd wewnętrzny operacji na plikach".into()),
             }
@@ -205,6 +208,7 @@ mod win {
         current: Mutex<PathBuf>,
         first_error: Mutex<Option<String>>,
         failed_verb: &'static str,
+        sources: std::collections::HashSet<PathBuf>,
     }
 
     impl SinkState {
@@ -214,6 +218,16 @@ mod win {
                 Err(E_ABORT.into())
             } else {
                 Ok(())
+            }
+        }
+        /// Note where a requested item went (not the items inside a folder).
+        fn record(&self, item: &Ref<IShellItem>, hr: HRESULT, new: &Ref<IShellItem>) {
+            if hr.is_err() {
+                return;
+            }
+            let from = item.as_ref().and_then(item_path).filter(|p| self.sources.contains(p));
+            if let (Some(from), Some(to)) = (from, new.as_ref().and_then(item_path)) {
+                let _ = lock(&self.tx).send(Msg::Moved(from, to));
             }
         }
         fn send(&self, delta: u64, p: PathBuf) {
@@ -267,19 +281,22 @@ mod win {
         fn PreMoveItem(&self, _f: u32, psiitem: Ref<IShellItem>, _dest: Ref<IShellItem>, _n: &PCWSTR) -> windows::core::Result<()> {
             self.0.starting(&psiitem)
         }
-        fn PostMoveItem(&self, _f: u32, psiitem: Ref<IShellItem>, _dest: Ref<IShellItem>, _n: &PCWSTR, hrmove: HRESULT, _new: Ref<IShellItem>) -> windows::core::Result<()> {
+        fn PostMoveItem(&self, _f: u32, psiitem: Ref<IShellItem>, _dest: Ref<IShellItem>, _n: &PCWSTR, hrmove: HRESULT, new: Ref<IShellItem>) -> windows::core::Result<()> {
+            self.0.record(&psiitem, hrmove, &new);
             self.0.finished(&psiitem, hrmove)
         }
         fn PreCopyItem(&self, _f: u32, psiitem: Ref<IShellItem>, _dest: Ref<IShellItem>, _n: &PCWSTR) -> windows::core::Result<()> {
             self.0.starting(&psiitem)
         }
-        fn PostCopyItem(&self, _f: u32, psiitem: Ref<IShellItem>, _dest: Ref<IShellItem>, _n: &PCWSTR, hrcopy: HRESULT, _new: Ref<IShellItem>) -> windows::core::Result<()> {
+        fn PostCopyItem(&self, _f: u32, psiitem: Ref<IShellItem>, _dest: Ref<IShellItem>, _n: &PCWSTR, hrcopy: HRESULT, new: Ref<IShellItem>) -> windows::core::Result<()> {
+            self.0.record(&psiitem, hrcopy, &new);
             self.0.finished(&psiitem, hrcopy)
         }
         fn PreDeleteItem(&self, _f: u32, psiitem: Ref<IShellItem>) -> windows::core::Result<()> {
             self.0.starting(&psiitem)
         }
-        fn PostDeleteItem(&self, _f: u32, psiitem: Ref<IShellItem>, hrdelete: HRESULT, _new: Ref<IShellItem>) -> windows::core::Result<()> {
+        fn PostDeleteItem(&self, _f: u32, psiitem: Ref<IShellItem>, hrdelete: HRESULT, new: Ref<IShellItem>) -> windows::core::Result<()> {
+            self.0.record(&psiitem, hrdelete, &new);
             self.0.finished(&psiitem, hrdelete)
         }
         fn PreNewItem(&self, _f: u32, _dest: Ref<IShellItem>, _n: &PCWSTR) -> windows::core::Result<()> {
@@ -337,6 +354,7 @@ mod win {
             current: Mutex::new(op.sources.first().cloned().unwrap_or_default()),
             first_error: Mutex::new(None),
             failed_verb,
+            sources: op.sources.iter().cloned().collect(),
         });
         let sink: IFileOperationProgressSink = Sink(state.clone()).into();
         let cookie = unsafe { fo.Advise(&sink) }.map_err(|e| format!("{failed_verb}: {}", win_err(&e)))?;
@@ -486,6 +504,46 @@ mod tests {
         assert!(ShellBackend.run(&copy, &cancelled, &mut |_, _| {}).is_err());
     }
 
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "uses the real shell (IFileOperation, Recycle Bin)"]
+    fn smoke_undo_through_the_recycle_bin() {
+        use ek_core::undo::{run, steps_for};
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("zażółć.txt");
+        let folder = d.path().join("folder");
+        std::fs::write(&file, "treść").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("w środku.txt"), "x").unwrap();
+        let go = |op: Op| {
+            ek_core::jobs::take_results();
+            ShellBackend.run(&op, &CancelToken::new(), &mut |_, _| {}).unwrap();
+            steps_for(&op.kind, &ek_core::jobs::take_results())
+        };
+        let mut no_recycle = |_| -> Result<(), String> { panic!("nothing to recycle") };
+
+        let deleted = go(Op { kind: OpKind::Recycle, sources: vec![file.clone(), folder.clone()], dest: None });
+        assert_eq!(deleted.len(), 2, "{deleted:?}");
+        assert!(!file.exists() && !folder.exists());
+        let (moved, errors) = run(&deleted, &mut no_recycle);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(moved.len(), 2);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "treść");
+        assert!(folder.join("w środku.txt").exists());
+
+        // Copy next to a taken name: undo removes only the new copy.
+        let out = d.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        std::fs::write(out.join("zażółć.txt"), "stare").unwrap();
+        let copied = go(Op { kind: OpKind::Copy, sources: vec![file.clone()], dest: Some(out.clone()) });
+        assert_eq!(copied.len(), 1, "{copied:?}");
+        let (_, errors) = run(&copied, &mut |paths| {
+            ShellBackend.run(&Op { kind: OpKind::Recycle, sources: paths, dest: None }, &CancelToken::new(), &mut |_, _| {})
+        });
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
+        assert_eq!(std::fs::read_to_string(out.join("zażółć.txt")).unwrap(), "stare");
+    }
     #[test]
     #[cfg(not(windows))]
     fn non_windows_delegates_copy_to_std() {

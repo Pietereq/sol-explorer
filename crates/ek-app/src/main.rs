@@ -13,6 +13,8 @@ mod results;
 mod tags;
 mod cli;
 mod commandbar;
+mod diskmap;
+mod tools;
 mod titlebar;
 mod dnd;
 mod file_list;
@@ -121,6 +123,7 @@ fn main() {
         .with_assets(assets::Assets)
         .with_quit_mode(if resident { QuitMode::Explicit } else { QuitMode::LastWindowClosed })
         .run(move |cx: &mut App| {
+            cx.background_spawn(async { archive_ui::clean_old_temp() }).detach();
             let startup = workspace::Startup::load();
             actions::bind(&startup.settings.keymap, cx);
             // Instant search: load the saved name index and refresh it in the background.

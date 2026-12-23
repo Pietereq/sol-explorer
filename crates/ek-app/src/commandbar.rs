@@ -40,6 +40,10 @@ pub enum DropAction {
     Search,
     FindDuplicates,
     ComparePanes,
+    Undo,
+    DiskMap,
+    Tidy,
+    RestoreTabs,
     /// Exit completely, also the background Win+E helper.
     Quit,
     DuplicateTab(u64),
@@ -74,6 +78,8 @@ pub struct Shown {
     pub many_tabs: bool,
     /// Two panes side by side.
     pub dual: bool,
+    /// Tabs come back on the next start.
+    pub restore_tabs: bool,
 }
 
 /// Menu icon for a view level.
@@ -144,6 +150,11 @@ pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group
             item("Szukaj na wszystkich dyskach", Some("search"), false, DropAction::Search),
             item("Znajdź duplikaty w tym folderze", Some("files"), false, DropAction::FindDuplicates),
             item("Porównaj foldery z dwóch paneli", Some("git-compare"), false, DropAction::ComparePanes),
+            Separator,
+            item("Cofnij ostatnią operację  (Ctrl+Z)", Some("rotate-ccw"), false, DropAction::Undo),
+            item("Mapa rozmiarów folderu", Some("layout-grid"), false, DropAction::DiskMap),
+            item("Posprzątaj ten folder…", Some("layers"), false, DropAction::Tidy),
+            item("Przywracaj karty po starcie", None, shown.restore_tabs, DropAction::RestoreTabs),
             Separator,
             item("Właściwości", None, false, DropAction::Properties),
             item("Ustawienia", Some("settings"), false, DropAction::Settings),
@@ -221,7 +232,21 @@ impl Workspace {
                 self.find_duplicates_in(d, cx)
             }
             DropAction::ComparePanes => self.compare_panes(cx),
-            DropAction::Quit => cx.quit(),
+            DropAction::Undo => {
+                self.list_focus.focus(window, cx);
+                self.undo_last(window, cx)
+            }
+            DropAction::DiskMap => {
+                let d = self.current_dir();
+                self.open_disk_map(d, cx)
+            }
+            DropAction::Tidy => self.ask_tidy(cx),
+            DropAction::RestoreTabs => self.toggle_restore_tabs(cx),
+            DropAction::Quit => {
+                if self.may_close(cx) {
+                    cx.quit();
+                }
+            }
             DropAction::DuplicateTab(t) => self.duplicate_tab(t, cx),
             DropAction::TabToWindow(t) => self.tab_to_window(t, cx),
             DropAction::CloseTab(t) => self.close_tab(t, cx),
@@ -308,6 +333,7 @@ impl Workspace {
             has_closed: self.tabs.has_closed(),
             many_tabs: self.tabs.tabs.len() > 1,
             dual: self.dual.is_some(),
+            restore_tabs: self.settings.restore_tabs,
         };
         let items = dropdown_items(d.kind, tab.sort, tab.view, tab.group, shown);
         let mut col = div()

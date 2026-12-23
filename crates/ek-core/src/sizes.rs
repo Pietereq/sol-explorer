@@ -831,6 +831,10 @@ mod tests {
     #[test]
     fn cache_roundtrip_respects_mtime() {
         let t = nested();
+        // NTFS updates a folder's date in its parent's listing lazily; reading the
+        // folder's own metadata brings the two in step.
+        #[cfg(windows)]
+        std::fs::metadata(t.path().join("sub")).unwrap();
         let cache = tempfile::tempdir().unwrap();
         let file = cache.path().join("sizes.json");
         let e = SizeEngine::new(1);

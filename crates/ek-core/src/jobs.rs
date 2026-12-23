@@ -70,6 +70,34 @@ pub fn affected_dirs(op: &Op) -> Vec<PathBuf> {
 }
 
 const CANCELLED: &str = "Anulowano";
+
+thread_local! {
+    static RESULTS: std::cell::RefCell<Vec<(PathBuf, PathBuf)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A backend reports where each source ended up (for undo); called on the thread
+/// that runs the operation.
+pub fn record_result(source: &Path, new: &Path) {
+    RESULTS.with(|r| r.borrow_mut().push((source.to_path_buf(), new.to_path_buf())));
+}
+
+/// What this thread's operations recorded since the last call.
+pub fn take_results() -> Vec<(PathBuf, PathBuf)> {
+    RESULTS.with(|r| std::mem::take(&mut *r.borrow_mut()))
+}
+
+/// Move a file or tree to the free name `to`, copying when it is on another volume.
+pub(crate) fn move_any(from: &Path, to: &Path) -> Result<(), String> {
+    match std::fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if is_cross_device(&e) => {
+            let mut buf = vec![0u8; CHUNK];
+            copy_into_place(from, to, &CancelToken::new(), &mut |_, _| {}, &mut buf)?;
+            remove_any(from).map_err(|e| io_msg("Skopiowano, ale nie można usunąć", from, e))
+        }
+        Err(e) => Err(io_msg("Nie można przenieść", from, e)),
+    }
+}
 const CHUNK: usize = 1 << 20;
 
 /// Pure-std backend. Copies go to a temporary `<name>.ekpart` sibling that is
@@ -90,6 +118,7 @@ impl FileOpBackend for StdBackend {
                     refuse_into_itself(src, dest)?;
                     let target = dest.join(unique_name(dest, &name));
                     copy_into_place(src, &target, cancel, progress, &mut buf)?;
+                    record_result(src, &target);
                 }
                 Ok(())
             }
@@ -116,6 +145,7 @@ impl FileOpBackend for StdBackend {
                         }
                         Err(e) => return Err(io_msg("Nie można przenieść", src, e)),
                     }
+                    record_result(src, &target);
                 }
                 Ok(())
             }
@@ -151,6 +181,7 @@ impl FileOpBackend for StdBackend {
                     return Err(format!("Element o nazwie „{new_name}” już istnieje"));
                 }
                 std::fs::rename(src, &target).map_err(|e| io_msg("Nie można zmienić nazwy", src, e))?;
+                record_result(src, &target);
                 progress(0, &target);
                 Ok(())
             }
@@ -162,6 +193,7 @@ impl FileOpBackend for StdBackend {
                     std::io::ErrorKind::AlreadyExists => format!("Element o nazwie „{name}” już istnieje"),
                     _ => io_msg("Nie można utworzyć folderu", &target, e),
                 })?;
+                record_result(dest, &target);
                 progress(0, &target);
                 Ok(())
             }
@@ -423,6 +455,7 @@ struct Shared {
     backend: Arc<dyn FileOpBackend>,
     subscribers: Mutex<Vec<Sender<JobEvent>>>,
     tokens: Mutex<HashMap<u64, CancelToken>>,
+    results: Mutex<HashMap<u64, Vec<(PathBuf, PathBuf)>>>,
 }
 
 impl Shared {
@@ -441,6 +474,7 @@ impl Shared {
         self.emit(JobEvent::Started { id, total_bytes });
         let mut done = 0u64;
         let mut last_emit: Option<Instant> = None;
+        take_results(); // nothing left over from an earlier job on this worker
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.backend.run(&op, &cancel, &mut |delta, current| {
                 done += delta;
@@ -457,6 +491,10 @@ impl Shared {
             Err(error) => JobEvent::Failed { id, error, affected_dirs: affected_dirs(&op) },
         };
         lock(&self.tokens).remove(&id);
+        let results = take_results();
+        if !results.is_empty() {
+            lock(&self.results).insert(id, results);
+        }
         self.emit(ev);
     }
 }
@@ -479,10 +517,15 @@ pub struct JobQueue {
 impl JobQueue {
     pub fn new(backend: Arc<dyn FileOpBackend>) -> Self {
         JobQueue {
-            shared: Arc::new(Shared { backend, subscribers: Mutex::new(Vec::new()), tokens: Mutex::new(HashMap::new()) }),
+            shared: Arc::new(Shared { backend, subscribers: Mutex::new(Vec::new()), tokens: Mutex::new(HashMap::new()), results: Mutex::new(HashMap::new()) }),
             workers: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
         }
+    }
+
+    /// Where job `id` put each source (once, after it ended).
+    pub fn take_results(&self, id: u64) -> Vec<(PathBuf, PathBuf)> {
+        lock(&self.shared.results).remove(&id).unwrap_or_default()
     }
 
     pub fn submit(&self, op: Op) -> u64 {

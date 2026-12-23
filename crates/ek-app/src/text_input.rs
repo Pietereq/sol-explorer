@@ -74,6 +74,8 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// Password field: draw dots and never copy the text out.
+    masked: bool,
 }
 
 impl TextInput {
@@ -88,7 +90,30 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            masked: false,
         }
+    }
+
+    pub fn masked(mut self) -> Self {
+        self.masked = true;
+        self
+    }
+
+    /// What is drawn: the content, or one dot per character.
+    fn shown(&self) -> SharedString {
+        if self.masked { "•".repeat(self.content.chars().count()).into() } else { self.content.clone() }
+    }
+
+    /// Byte offset in `content` to byte offset in `shown()`.
+    fn to_shown(&self, offset: usize) -> usize {
+        if self.masked { self.content[..offset].chars().count() * "•".len() } else { offset }
+    }
+
+    fn from_shown(&self, offset: usize) -> usize {
+        if !self.masked {
+            return offset;
+        }
+        self.content.char_indices().nth(offset / "•".len()).map_or(self.content.len(), |(i, _)| i)
     }
 
     pub fn text(&self) -> SharedString {
@@ -216,19 +241,19 @@ impl TextInput {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(None, &text.replace("\n", " "), window, cx);
+            self.replace_text_in_range(None, &text.trim_end_matches(['\r', '\n']).replace("\r\n", " ").replace(['\r', '\n'], " "), window, cx);
         }
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.masked && !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
         }
     }
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.masked && !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
@@ -266,7 +291,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        self.from_shown(line.closest_index_for_x(position.x - bounds.left()))
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -480,17 +505,17 @@ impl EntityInputHandler for TextInput {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
+        if last_layout.text != self.shown() {
             return None;
         }
         let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(range.start),
+                bounds.left() + last_layout.x_for_index(self.to_shown(range.start)),
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(range.end),
+                bounds.left() + last_layout.x_for_index(self.to_shown(range.end)),
                 bounds.bottom(),
             ),
         ))
@@ -517,10 +542,10 @@ impl EntityInputHandler for TextInput {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
 
-        if last_layout.text != self.content {
+        if last_layout.text != self.shown() {
             return None;
         }
-        let utf8_index = last_layout.closest_index_for_x(line_point.x);
+        let utf8_index = self.from_shown(last_layout.closest_index_for_x(line_point.x));
         Some(self.offset_to_utf16(utf8_index))
     }
 }
@@ -570,9 +595,10 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
-        let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
-        let cursor = input.cursor_offset();
+        let content = input.shown();
+        let selected_range = input.to_shown(input.selected_range.start)..input.to_shown(input.selected_range.end);
+        let cursor = input.to_shown(input.cursor_offset());
+        let marked = input.marked_range.as_ref().map(|r| input.to_shown(r.start)..input.to_shown(r.end));
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
@@ -589,7 +615,7 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if let Some(marked_range) = input.marked_range.as_ref() {
+        let runs = if let Some(marked_range) = marked.as_ref() {
             vec![
                 TextRun {
                     len: marked_range.start,

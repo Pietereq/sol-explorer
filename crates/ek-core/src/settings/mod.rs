@@ -60,6 +60,8 @@ pub struct Settings {
     pub show_hidden: bool,
     /// Ask before moving to the Recycle Bin. Permanent delete always asks, regardless.
     pub confirm_recycle: bool,
+    /// Open the same tabs as last time when started without a folder.
+    pub restore_tabs: bool,
     /// Keep an index of all names on the drives for instant search (Ctrl+Shift+F).
     pub search_index: bool,
     /// Look for a new version on GitHub at start and once a day.
@@ -81,6 +83,7 @@ impl Default for Settings {
             theme: theme::DEFAULT_THEME.to_string(),
             show_hidden: false,
             confirm_recycle: false,
+            restore_tabs: true,
             search_index: true,
             check_updates: true,
             filter_subfolders: true,

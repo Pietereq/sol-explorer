@@ -12,17 +12,87 @@ use std::time::{Duration, Instant};
 /// Extraction jobs get ids far from the file-operation queue's.
 static NEXT_EXTRACT_ID: AtomicU64 = AtomicU64::new(1 << 40);
 
-/// What an extraction job needs to run, show progress, pause and retry.
-#[derive(Clone, Debug)]
+/// What happens with the files an extraction wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Then {
+    Nothing,
+    /// Open the first one (double click inside an archive).
+    Open,
+    /// Put them on the clipboard (Ctrl+C inside an archive).
+    Clipboard,
+}
+
+/// What an extraction (or packing) job needs to run, show progress, pause and retry.
+#[derive(Clone)]
 pub struct ExtractRun {
     pub file: PathBuf,
     pub inners: Vec<String>,
+    /// The folder extracted into; the new ZIP when packing.
     pub dest: PathBuf,
     pub cancel: CancelToken,
     pub done: Arc<AtomicU64>,
     pub total: Arc<AtomicU64>,
+    pub password: Option<String>,
+    /// Not empty: pack these into `dest` instead of extracting.
+    pub pack: Vec<PathBuf>,
+    pub then: Then,
 }
 
+impl ExtractRun {
+    pub fn new(file: PathBuf, inners: Vec<String>, dest: PathBuf, then: Then) -> Self {
+        ExtractRun {
+            file,
+            inners,
+            dest,
+            cancel: CancelToken::new(),
+            done: Arc::new(AtomicU64::new(0)),
+            total: Arc::new(AtomicU64::new(0)),
+            password: None,
+            pack: Vec::new(),
+            then,
+        }
+    }
+
+    /// Fresh counters and cancel switch for running it again.
+    pub fn restart(&mut self) {
+        self.cancel = CancelToken::new();
+        self.done = Arc::new(AtomicU64::new(0));
+    }
+}
+
+/// Where files taken out of archives are put.
+fn temp_root() -> PathBuf {
+    std::env::temp_dir().join("Eksplorator").join("arch")
+}
+
+/// Delete what was taken out of archives more than a day ago.
+pub fn clean_old_temp() {
+    let Ok(dirs) = std::fs::read_dir(temp_root()) else { return };
+    for d in dirs.flatten() {
+        let old = d
+            .metadata()
+            .ok()
+            .filter(|m| m.is_dir())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > Duration::from_secs(24 * 3600));
+        if old {
+            let _ = std::fs::remove_dir_all(d.path());
+        }
+    }
+}
+
+/// Bytes of the files a packing job will read.
+fn packed_size(p: &Path) -> u64 {
+    let Ok(m) = std::fs::symlink_metadata(p) else { return 0 };
+    if m.is_dir() {
+        std::fs::read_dir(p).map(|rd| rd.flatten().map(|e| packed_size(&e.path())).sum()).unwrap_or(0)
+    } else if m.is_file() {
+        m.len()
+    } else {
+        0
+    }
+}
 fn file_label(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -41,7 +111,7 @@ fn temp_dir_for(archive: &Path) -> PathBuf {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     archive.hash(&mut h);
     std::time::SystemTime::now().hash(&mut h);
-    std::env::temp_dir().join("Eksplorator").join(format!("{:x}", h.finish()))
+    temp_root().join(format!("{:x}", h.finish()))
 }
 
 impl Workspace {
@@ -66,43 +136,22 @@ impl Workspace {
         }
         let dest = temp_dir_for(&file);
         let label = format!("Otwieranie z „{}”", file_label(&file));
-        self.extract_job(file, vec![inner], dest, label, cx, |_, out, cx| {
-            if let Some(p) = out.first() {
-                crate::workspace::open_bg(p.clone(), cx);
-            }
-        });
+        self.run_archive_job(ExtractRun::new(file, vec![inner], dest, Then::Open), label, cx);
         true
     }
 
-    /// Extract as a job in the jobs panel (progress, pause, cancel, retry), then run
-    /// `then` with the top-level paths written.
-    pub fn extract_job(
-        &mut self,
-        file: PathBuf,
-        inners: Vec<String>,
-        dest: PathBuf,
-        label: String,
-        cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Workspace, Vec<PathBuf>, &mut Context<Self>) + 'static,
-    ) {
+    /// Extract (or pack) as a job in the jobs panel: progress, pause, cancel, retry.
+    pub fn run_archive_job(&mut self, run: ExtractRun, label: String, cx: &mut Context<Self>) {
         let id = NEXT_EXTRACT_ID.fetch_add(1, Ordering::Relaxed);
-        let run = ExtractRun {
-            file: file.clone(),
-            inners: inners.clone(),
-            dest: dest.clone(),
-            cancel: CancelToken::new(),
-            done: Arc::new(AtomicU64::new(0)),
-            total: Arc::new(AtomicU64::new(0)),
-        };
         self.job_list.push(crate::workspace::JobInfo {
             id,
-            label,
+            label: label.clone(),
             total: None,
             done: 0,
-            current: file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            current: file_label(&run.file),
             finished_at: None,
             error: None,
-            op: ek_core::Op { kind: ek_core::OpKind::Copy, sources: vec![file.clone()], dest: Some(dest.clone()) },
+            op: ek_core::Op { kind: ek_core::OpKind::Copy, sources: vec![run.file.clone()], dest: Some(run.dest.clone()) },
             started_at: Instant::now(),
             paused: false,
             lockers: Vec::new(),
@@ -113,8 +162,14 @@ impl Workspace {
         let work = {
             let run = run.clone();
             cx.background_spawn(async move {
+                if !run.pack.is_empty() {
+                    run.total.store(run.pack.iter().map(|p| packed_size(p)).sum(), Ordering::Relaxed);
+                    ek_core::archive::create_zip(&run.pack, &run.dest, &run.cancel, &run.done)?;
+                    return Ok(vec![run.dest.clone()]);
+                }
+                let password = run.password.as_deref();
                 // Sizes first, for the progress bar (archives list quickly).
-                if let Ok(items) = ek_core::archive::list(&run.file, 0) {
+                if let Ok(items) = ek_core::archive::list_with(&run.file, 0, password) {
                     let total: u64 = items
                         .iter()
                         .filter(|i| run.inners.iter().any(|r| i.path == *r || i.path.starts_with(&format!("{r}/"))))
@@ -123,7 +178,7 @@ impl Workspace {
                     run.total.store(total, Ordering::Relaxed);
                 }
                 std::fs::create_dir_all(&run.dest)?;
-                ek_core::archive::extract(&run.file, &run.inners, &run.dest, &run.cancel, &run.done)
+                ek_core::archive::extract_with(&run.file, password, &run.inners, &run.dest, &run.cancel, &run.done)
             })
         };
         // Progress into the job row while it runs.
@@ -146,9 +201,9 @@ impl Workspace {
                 }
             }
         }));
-        let reload: Vec<PathBuf> = [Some(dest.clone()), dest.parent().map(Path::to_path_buf)].into_iter().flatten().collect();
+        let reload: Vec<PathBuf> = [Some(run.dest.clone()), run.dest.parent().map(Path::to_path_buf)].into_iter().flatten().collect();
         self._bg.push(cx.spawn(async move |this, cx| {
-            let res = work.await;
+            let res: std::io::Result<Vec<PathBuf>> = work.await;
             let _ = this.update(cx, |ws, cx| {
                 let cancelled = run.cancel.is_cancelled();
                 if let Some(j) = ws.job_list.iter_mut().find(|j| j.id == id) {
@@ -157,8 +212,30 @@ impl Workspace {
                 }
                 match res {
                     Ok(out) => {
+                        // Files in the temporary folder are not something to undo.
+                        if !run.dest.starts_with(temp_root()) {
+                            let group = ws.new_group();
+                            let steps = out.iter().map(|p| ek_core::undo::Step::Recycle(p.clone())).collect();
+                            ws.undo.push(group, &label, steps);
+                        }
                         ws.finish_job(id, None, reload, cx);
-                        then(ws, out, cx);
+                        match run.then {
+                            Then::Nothing => {}
+                            Then::Open => {
+                                if let Some(p) = out.first() {
+                                    crate::workspace::open_bg(p.clone(), cx);
+                                }
+                            }
+                            Then::Clipboard => {
+                                if let Err(e) = ek_shell::clipboard_set_files(&out, false) {
+                                    ws.warnings.push(e);
+                                }
+                            }
+                        }
+                    }
+                    Err(e) if !cancelled && ek_core::archive::needs_password(&e.to_string()) => {
+                        ws.job_list.retain(|j| j.id != id);
+                        ws.ask_password(crate::tools::PasswordFor::Job(run, label), None, cx);
                     }
                     Err(e) => ws.finish_job(id, Some(if cancelled { "Anulowano".into() } else { e.to_string() }), reload, cx),
                 }
@@ -166,6 +243,37 @@ impl Workspace {
         }));
     }
 
+    /// Extract a whole archive into `dest` (see [`Workspace::extract_to`]).
+    pub fn extract_archive(&mut self, a: PathBuf, dest: PathBuf, own_folder: Option<bool>, password: Option<String>, cx: &mut Context<Self>) {
+        // Listing reads the archive: off the UI thread.
+        let task = {
+            let (a, password) = (a.clone(), password.clone());
+            cx.background_spawn(async move { ek_core::archive::list_with(&a, 0, password.as_deref()) })
+        };
+        self._bg.push(cx.spawn(async move |this, cx| {
+            let listed = task.await;
+            let _ = this.update(cx, |ws, cx| {
+                let items = match listed {
+                    Ok(items) => items,
+                    Err(e) if ek_core::archive::needs_password(&e.to_string()) => {
+                        ws.ask_password(crate::tools::PasswordFor::Archive { file: a, dest, own_folder }, None, cx);
+                        return;
+                    }
+                    Err(e) => return ws.warn(format!("Nie można otworzyć „{}”: {e}", file_label(&a)), cx),
+                };
+                let top = ek_core::archive::whole(&items);
+                let wrap = own_folder.unwrap_or_else(|| {
+                    // One item inside, and nothing of that name here yet: straight in.
+                    ek_core::archive::needs_own_folder(&items) || top.first().is_some_and(|t| dest.join(t).exists())
+                });
+                let target = if wrap { dest.join(ek_core::unique_name(&dest, &ek_core::archive::stem_name(&a))) } else { dest };
+                let label = format!("Wypakowywanie „{}”", file_label(&a));
+                let mut run = ExtractRun::new(a, top, target, Then::Nothing);
+                run.password = password;
+                ws.run_archive_job(run, label, cx);
+            });
+        }));
+    }
     /// Selected items inside the archive the tab shows: (archive, inside paths).
     fn selected_in_archive(&self) -> Option<(PathBuf, Vec<String>)> {
         let mut file = None;
@@ -185,43 +293,24 @@ impl Workspace {
         }
         let Some((file, inners)) = self.selected_in_archive() else { return true };
         let label = format!("Kopiowanie z „{}”", file_label(&file));
-        self.extract_job(file.clone(), inners, temp_dir_for(&file), label, cx, |ws, out, _| {
-            if let Err(e) = ek_shell::clipboard_set_files(&out, false) {
-                ws.warnings.push(e);
-            }
-        });
+        let dest = temp_dir_for(&file);
+        self.run_archive_job(ExtractRun::new(file, inners, dest, Then::Clipboard), label, cx);
         true
     }
-
     /// Extract the selection inside an archive, or the selected archives, into `dest`.
     /// Whole archives: `own_folder` true puts each into a folder named after it,
     /// `None` decides per archive (one item inside goes straight in, see "Wypakuj tutaj").
     pub fn extract_to(&mut self, dest: PathBuf, own_folder: Option<bool>, cx: &mut Context<Self>) {
         if let Some((file, inners)) = self.selected_in_archive() {
             let label = format!("Wypakowywanie z „{}”", file_label(&file));
-            self.extract_job(file, inners, dest, label, cx, |_, _, _| {});
+            self.run_archive_job(ExtractRun::new(file, inners, dest, Then::Nothing), label, cx);
             return;
         }
         for a in self.selected_paths().into_iter().filter(|p| ek_core::archive::is_archive(p) && p.is_file()) {
-            let items = match ek_core::archive::list(&a, 0) {
-                Ok(items) => items,
-                Err(e) => {
-                    self.warnings.push(format!("Nie można otworzyć „{}”: {e}", file_label(&a)));
-                    continue;
-                }
-            };
-            let top = ek_core::archive::whole(&items);
-            let wrap = own_folder.unwrap_or_else(|| {
-                // One item inside, and nothing of that name here yet: straight in.
-                ek_core::archive::needs_own_folder(&items) || top.first().is_some_and(|t| dest.join(t).exists())
-            });
-            let target = if wrap { dest.join(ek_core::unique_name(&dest, &ek_core::archive::stem_name(&a))) } else { dest.clone() };
-            let label = format!("Wypakowywanie „{}”", file_label(&a));
-            self.extract_job(a, top, target, label, cx, |_, _, _| {});
+            self.extract_archive(a, dest.clone(), own_folder, None, cx);
         }
         cx.notify();
     }
-
     /// "Wypakuj do…": ask for a folder (Windows dialog), then extract there.
     pub fn extract_pick(&mut self, cx: &mut Context<Self>) {
         let start = Some(self.current_dir()).filter(|d| !d.as_os_str().is_empty() && !ek_core::virt::is_virtual(d));
@@ -424,6 +513,38 @@ impl Workspace {
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         ws.menu = None;
                         ws.compare_folders(a.clone(), b.clone(), cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if !in_archive && !paths.is_empty() && !self.in_results() {
+            let p = paths.to_vec();
+            out.push(
+                menu_item("m-zip", "Spakuj do ZIP", t)
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.menu = None;
+                        ws.pack_zip(p.clone(), cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if dirs.len() == 1 && paths.len() == 1 {
+            let d = dirs[0].clone();
+            out.push(
+                menu_item("m-map", "Mapa rozmiarów", t)
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.menu = None;
+                        ws.open_disk_map(d.clone(), cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if matches!(self.active_view().and_then(|v| Virtual::parse(&v.dir)), Some(Virtual::Duplicates(_))) {
+            out.push(
+                menu_item("m-spare", "Zaznacz kopie (zostaw po jednej)", t)
+                    .on_click(cx.listener(|ws, _, _, cx| {
+                        ws.menu = None;
+                        ws.select_spare_copies(cx);
                     }))
                     .into_any_element(),
             );

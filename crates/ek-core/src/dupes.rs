@@ -43,6 +43,22 @@ fn hash_file(p: &Path, limit: Option<u64>, cancel: &CancelToken) -> Option<u64> 
     }
 }
 
+/// Kept only in the cloud (OneDrive and the like): reading it would download it.
+fn cloud_only(p: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS.
+        const CLOUD: u32 = 0x1000 | 0x0004_0000 | 0x0040_0000;
+        std::fs::symlink_metadata(crate::listing::long_path(p)).is_ok_and(|m| m.file_attributes() & CLOUD != 0)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = p;
+        false
+    }
+}
+
 /// Split each group by `key`, keeping groups that still have two or more files.
 fn refine(groups: Vec<Vec<PathBuf>>, key: impl Fn(&Path) -> Option<u64>) -> Vec<Vec<PathBuf>> {
     let mut out = Vec::new();
@@ -82,7 +98,12 @@ pub fn find_duplicates(root: &Path, cancel: &CancelToken, files_seen: &AtomicUsi
             true
         });
     }
-    let groups: Vec<Vec<PathBuf>> = by_size.into_values().filter(|v| v.len() > 1).collect();
+    let groups: Vec<Vec<PathBuf>> = by_size
+        .into_values()
+        .filter(|v| v.len() > 1)
+        .map(|v| v.into_iter().filter(|p| !cloud_only(p)).collect::<Vec<_>>())
+        .filter(|v| v.len() > 1)
+        .collect();
     let groups = refine(groups, |p| hash_file(p, Some(HEAD), cancel));
     let groups = refine(groups, |p| {
         // Files no bigger than the head are already fully compared.

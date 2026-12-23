@@ -8,7 +8,7 @@ actions!(
     [
         Copy, Cut, Paste, Delete, DeletePermanent, Rename, NewFolder, NewTab, CloseTab, NextTab,
         PrevTab, Back, Forward, Up, Refresh, FocusPath, FocusFilter, SelectAll, ToggleHidden,
-        OpenSettings, ComputeSizes, ReopenTab, DuplicateTab, ToggleDualPane, CopyToOther, MoveToOther, GlobalSearch,
+        OpenSettings, ComputeSizes, ReopenTab, DuplicateTab, ToggleDualPane, CopyToOther, MoveToOther, GlobalSearch, Undo, CopyPath, OpenTerminal, DiskMap,
         // fixed (not user-rebindable) list navigation
         MoveUp, MoveDown, ExtendUp, ExtendDown, PageUp, PageDown, First, Last, OpenSelected,
         ClearSelection,
@@ -53,6 +53,10 @@ fn action(a: A) -> Box<dyn Action> {
         A::CopyToOther => Box::new(CopyToOther),
         A::MoveToOther => Box::new(MoveToOther),
         A::GlobalSearch => Box::new(GlobalSearch),
+        A::Undo => Box::new(Undo),
+        A::CopyPath => Box::new(CopyPath),
+        A::OpenTerminal => Box::new(OpenTerminal),
+        A::DiskMap => Box::new(DiskMap),
     }
 }
 

@@ -5,7 +5,7 @@ use crate::modal::{Btn, actions, button, link, modal, title};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{Tokens, tokens};
 use crate::workspace::Workspace;
-use ek_core::rename::{CaseMode, Planned, RenameItem, RenameRule, plan, steps};
+use ek_core::rename::{CaseMode, Planned, RenameItem, RenameRule, plan, run_steps, steps};
 use gpui::{AnyElement, Context, Entity, Focusable, SharedString, Subscription, Window, div, prelude::*, px};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -118,17 +118,10 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let (errors, done) = cx
                 .background_spawn(async move {
-                    let (mut errors, mut done) = (Vec::new(), Vec::new());
-                    for (from, to) in todo {
-                        match std::fs::rename(&from, &to) {
-                            Ok(()) => done.push((from, to)),
-                            Err(e) => {
-                                let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                                errors.push(format!("Nie można zmienić nazwy „{name}”: {e}"));
-                            }
-                        }
+                    match run_steps(&todo) {
+                        Ok(()) => (Vec::new(), todo),
+                        Err(errors) => (errors, Vec::new()),
                     }
-                    (errors, done)
                 })
                 .await;
             let _ = this.update_in(cx, |ws, window, cx| {
@@ -138,6 +131,11 @@ impl Workspace {
                         ws.labels.moved(from, to);
                     }
                     ws.labels_changed(cx);
+                }
+                if !done.is_empty() {
+                    let steps = done.iter().map(|(from, to)| ek_core::undo::Step::Move { now: to.clone(), before: from.clone() }).collect();
+                    let group = ws.new_group();
+                    ws.undo.push(group, "Zbiorcza zmiana nazw", steps);
                 }
                 if let Some(d) = &dir {
                     ws.reload_dir(d, cx);

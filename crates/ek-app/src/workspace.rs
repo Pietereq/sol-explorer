@@ -178,6 +178,21 @@ pub struct Workspace {
     /// Sidebar folder tree and the folders it is listing right now.
     pub tree: ek_core::tree::FolderTree,
     pub tree_loading: std::collections::HashSet<PathBuf>,
+    /// Ctrl+Z history.
+    pub undo: ek_core::undo::Stack,
+    pub undoing: bool,
+    /// Jobs that belong to one user action are undone together.
+    job_groups: HashMap<u64, u64>,
+    group_now: Option<u64>,
+    last_group: u64,
+    pub saved_session: ek_core::session::Session,
+    pub password_ask: Option<crate::tools::PasswordFor>,
+    pub password_input: Entity<TextInput>,
+    pub password_needs_focus: bool,
+    pub tidy: Option<crate::tools::Tidy>,
+    pub disk_map: Option<crate::diskmap::DiskMap>,
+    /// When closing was last refused because files were still being worked on.
+    close_warned: Option<Instant>,
 }
 
 impl Workspace {
@@ -193,7 +208,9 @@ impl Workspace {
         let path_input = cx.new(|cx| TextInput::new("Wpisz ścieżkę…", cx));
         let filter_input = cx.new(|cx| TextInput::new("Szukaj", cx));
         let rename_input = cx.new(|cx| TextInput::new("", cx));
+        let password_input = cx.new(|cx| TextInput::new("Hasło", cx).masked());
         let subs = vec![
+            cx.subscribe_in(&password_input, window, Self::on_password_input),
             cx.on_app_quit(|ws: &mut Workspace, _| {
                 ws.save_size_cache();
                 if ws.settings_dirty || !ws.dirty_themes.is_empty() {
@@ -205,7 +222,12 @@ impl Workspace {
             cx.subscribe_in(&filter_input, window, Self::on_filter_input),
             cx.subscribe_in(&rename_input, window, Self::on_rename_input),
         ];
+        // Started without a folder: bring the last tabs back.
+        let session = (st.settings.restore_tabs && matches!(st.start, crate::cli::StartTarget::Default))
+            .then(|| ek_core::session::Session::load(&st.dir))
+            .flatten();
         let (start, select) = st.start.folder_and_selection(&platform::home_dir());
+        let start = session.as_ref().map_or(start, |s| s.tabs[0].clone());
         let mut ws = Workspace {
             focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
@@ -254,10 +276,32 @@ impl Workspace {
             _bg: Vec::new(),
             tree: Default::default(),
             tree_loading: Default::default(),
+            undo: Default::default(),
+            undoing: false,
+            job_groups: HashMap::new(),
+            group_now: None,
+            last_group: 0,
+            saved_session: Default::default(),
+            password_ask: None,
+            password_input,
+            password_needs_focus: false,
+            tidy: None,
+            disk_map: None,
+            close_warned: None,
         };
         let id = ws.tabs.active_tab().id;
         ws.pending_select = select.map(|p| (id, p));
         ws.load(id, start, cx);
+        if let Some(s) = session {
+            for p in s.tabs.iter().skip(1) {
+                ws.tabs.open(p.clone());
+            }
+            if let Some(active) = ws.tabs.tabs.get(s.active).map(|t| t.id) {
+                ws.activate_tab(active, cx);
+            }
+        }
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| this.update(cx, |ws, cx| ws.may_close(cx)).unwrap_or(true));
         ws.refresh_drives(cx);
         ws.listen_sizes(cx);
         ws.listen_jobs(cx);
@@ -844,8 +888,14 @@ impl Workspace {
         self.submit_now(op, label);
     }
 
+    pub fn new_group(&mut self) -> u64 {
+        self.last_group += 1;
+        self.last_group
+    }
+
     fn submit_plan(&mut self, op: &Op, label: &str, plan: &ek_core::conflict::Plan, answers: &[ek_core::conflict::Resolution]) {
         let ops = ek_core::conflict::expand(&op.kind, plan, answers);
+        self.group_now = Some(self.new_group());
         for (i, o) in ops.into_iter().enumerate() {
             let l = match o.kind {
                 OpKind::Recycle => {
@@ -861,10 +911,16 @@ impl Workspace {
             };
             self.submit_now(o, l);
         }
+        self.group_now = None;
     }
 
     pub fn submit_now(&mut self, op: Op, label: String) {
+        let group = match self.group_now {
+            Some(g) => g,
+            None => self.new_group(),
+        };
         let id = self.jobs.submit(op.clone());
+        self.job_groups.insert(id, group);
         self.job_list.push(JobInfo {
             id,
             label,
@@ -906,6 +962,17 @@ impl Workspace {
             self.conflict = Some(ask);
         } else {
             let answers: Vec<R> = ask.answers.iter().map(|a| a.unwrap_or(R::KeepBoth)).collect();
+            let replaced: Vec<(PathBuf, PathBuf)> = ask
+                .plan
+                .clashes
+                .iter()
+                .zip(&answers)
+                .filter(|(_, a)| **a == R::Replace)
+                .map(|(c, _)| (c.src.clone(), c.target.clone()))
+                .collect();
+            if ek_core::replace_destroys_source(&ask.op.sources, &replaced) {
+                return self.warn("Nie można zastąpić: zastępowany element zawiera to, co kopiujesz lub przenosisz.", cx);
+            }
             self.submit_plan(&ask.op, &ask.label, &ask.plan, &answers);
         }
         cx.notify();
@@ -921,8 +988,9 @@ impl Workspace {
     pub fn retry_job(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(i) = self.job_list.iter().position(|j| j.id == id) else { return };
         let j = self.job_list.remove(i);
-        if let Some(run) = j.extract {
-            self.extract_job(run.file, run.inners, run.dest, j.label, cx, |_, _, _| {});
+        if let Some(mut run) = j.extract {
+            run.restart();
+            self.run_archive_job(run, j.label, cx);
             return;
         }
         self.submit(j.op, j.label);
@@ -1033,6 +1101,20 @@ impl Workspace {
             }
             j.error = error;
         }
+        // What it did, for Ctrl+Z (also the part done before a failure or cancel).
+        let results = self.jobs.take_results(id);
+        if let Some(group) = self.job_groups.remove(&id)
+            && let Some(j) = self.job_list.iter().find(|j| j.id == id)
+        {
+            let steps = ek_core::undo::steps_for(&j.op.kind, &results);
+            let label = j.label.clone();
+            self.undo.push(group, &label, steps);
+        }
+        // A finished move leaves nothing to paste.
+        if let Some(op) = done_op.as_ref().filter(|op| op.kind == OpKind::Move) {
+            let moved = op.sources.clone();
+            cx.background_spawn(async move { ek_shell::clipboard_clear_cut(&moved) }).detach();
+        }
         // Tags follow renamed / moved items and go away with deleted ones.
         if let Some(op) = done_op
             && self.labels.apply_op(&op)
@@ -1061,7 +1143,7 @@ impl Workspace {
 
     /// Files dropped from anywhere (other apps or this window) onto `target`.
     pub fn handle_drop(&mut self, paths: Vec<PathBuf>, target: PathBuf, window: &Window, cx: &mut Context<Self>) {
-        if target.as_os_str().is_empty() || paths.is_empty() {
+        if target.as_os_str().is_empty() || ek_core::virt::is_virtual(&target) || paths.is_empty() {
             return;
         }
         let m = window.modifiers();
@@ -1125,7 +1207,14 @@ impl Workspace {
             return;
         }
         let n = paths.len();
-        if permanent {
+        let wiped = self.groups_wiped_out(&paths);
+        if wiped > 0 {
+            let kind = if permanent { OpKind::DeletePermanent } else { OpKind::Recycle };
+            self.confirm = Some(Confirm {
+                text: format!("Zaznaczone są WSZYSTKIE kopie w {wiped} grupach duplikatów — z tych plików nie zostanie żaden. Usunąć {n} {}?", elements(n)),
+                op: Op { kind, sources: paths, dest: None },
+            });
+        } else if permanent {
             self.confirm = Some(Confirm {
                 text: format!("Usunąć trwale {n} {}? Tego nie da się cofnąć.", elements(n)),
                 op: Op { kind: OpKind::DeletePermanent, sources: paths, dest: None },
@@ -1178,6 +1267,8 @@ impl Workspace {
             let res = task.await;
             let _ = this.update(cx, |ws, cx| match res {
                 Ok(path) => {
+                    let group = ws.new_group();
+                    ws.undo.push(group, "Nowy dokument", vec![ek_core::undo::Step::Recycle(path.clone())]);
                     ws.pending_rename = Some(path.clone());
                     if let Some(parent) = path.parent() {
                         ws.reload_dir(&parent.to_path_buf(), cx);
@@ -1468,6 +1559,11 @@ impl Workspace {
                     if ws.settings_dirty || !ws.dirty_themes.is_empty() {
                         return;
                     }
+                    // Another window may have tagged something.
+                    if let Some(l) = ek_core::labels::Labels::read(&ws.settings_dir.join("labels.toml")) {
+                        ws.labels = l;
+                        cx.notify();
+                    }
                     match settings::reload(&ws.settings_dir) {
                         Ok((mut s, themes, warnings)) => {
                             if s.favorites.is_empty() {
@@ -1530,6 +1626,13 @@ impl Workspace {
             .on_action(cx.listener(|ws, _: &ReopenTab, _, cx| ws.reopen_tab(cx)))
             .on_action(cx.listener(|ws, _: &ToggleDualPane, _, cx| ws.toggle_dual(cx)))
             .on_action(cx.listener(|ws, _: &GlobalSearch, w, cx| ws.open_search(w, cx)))
+            .on_action(cx.listener(|ws, _: &Undo, w, cx| ws.undo_last(w, cx)))
+            .on_action(cx.listener(|ws, _: &CopyPath, _, cx| ws.copy_paths(cx)))
+            .on_action(cx.listener(|ws, _: &OpenTerminal, _, cx| ws.open_terminal_here(cx)))
+            .on_action(cx.listener(|ws, _: &DiskMap, _, cx| {
+                let d = ws.current_dir();
+                ws.open_disk_map(d, cx)
+            }))
             .on_action(cx.listener(|ws, _: &CopyToOther, _, cx| ws.send_to_other_pane(false, cx)))
             .on_action(cx.listener(|ws, _: &MoveToOther, _, cx| ws.send_to_other_pane(true, cx)))
             .on_action(cx.listener(|ws, _: &DuplicateTab, _, cx| {
@@ -1630,6 +1733,11 @@ impl Workspace {
                     ws.cancel_pick(cx);
                     return;
                 }
+                if ws.disk_map.is_some() {
+                    ws.close_disk_map(cx);
+                    return;
+                }
+                ws.tidy = None;
                 // Esc first closes the quick look, the next one clears the selection.
                 if std::mem::take(&mut ws.pane.quick_look) {
                     cx.notify();
@@ -1647,9 +1755,25 @@ impl Workspace {
         let h = &mut self.tabs.active_tab_mut().history;
         let p = if back { h.back() } else { h.forward() }.map(Path::to_path_buf);
         if let Some(p) = p {
-            self.tabs.active_tab_mut().selection.clear();
+            let tab = self.tabs.active_tab_mut();
+            tab.selection.clear();
+            tab.filter.clear();
+            self.filter_input.update(cx, |i, cx| i.set_text("", None, cx));
+            self.path_editing = false;
+            self.renaming = None;
             self.load(id, p, cx);
         }
+    }
+
+    /// Closing (or quitting) kills running file operations: the first attempt only
+    /// warns, a second one within ten seconds goes through.
+    pub fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.job_list.iter().all(|j| j.finished_at.is_some()) || self.close_warned.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+            return true;
+        }
+        self.close_warned = Some(Instant::now());
+        self.warn("Trwa operacja na plikach i zamknięcie może ją przerwać. Zamknij jeszcze raz, jeśli na pewno chcesz.", cx);
+        false
     }
 
     pub fn go_up(&mut self, cx: &mut Context<Self>) {
@@ -1659,8 +1783,10 @@ impl Workspace {
         }
         let up = ek_core::parent(&cur).unwrap_or_default();
         self.navigate(up, cx);
-        // Re-select the folder we came from.
+        // Re-select the folder we came from (once it is listed).
+        let id = self.active_id();
         self.tabs.active_tab_mut().selection.select_only(Arc::from(cur.as_path()));
+        self.set_pending_select(id, cur);
     }
 
     /// "Otwórz plik ustawień" link on the settings page: opens settings.toml in the editor.
@@ -1736,6 +1862,8 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.remember_session(cx);
+        self.focus_password(window, cx);
         let t = tokens(cx).clone();
         let layout = self.settings.layout.clone();
         let a = self.settings.appearance.clone();
@@ -1839,6 +1967,9 @@ impl Render for Workspace {
             .children(self.render_confirm(cx))
             .children(self.render_conflict(cx))
             .children(self.render_batch_rename(cx))
+            .children(self.render_disk_map(window, cx))
+            .children(self.render_tidy(cx))
+            .children(self.render_password(cx))
             .children(self.render_search(cx))
             .children(self.render_quick_look(window, cx))
             .children(self.render_menu(window, cx))

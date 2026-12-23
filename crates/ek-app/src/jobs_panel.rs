@@ -183,7 +183,7 @@ impl Workspace {
                 .rounded(t.radius)
                 .bg(t.bg_elevated)
                 .border_1()
-                .border_color(t.danger)
+                .border_color(if w.starts_with("Cofnięto:") { t.accent } else { t.danger })
                 .when(t.glass, |d| d.shadow(t.glass_shadows(Elevation::Mid)))
                 .when(!t.glass, |d| d.shadow_lg())
                 .flex()
@@ -453,6 +453,17 @@ impl Workspace {
                     cx.notify()
                 })));
         }
+        col = col
+            .child(item("m-path", "Kopiuj ścieżkę").on_click(cx.listener(|ws, _, _, cx| {
+                ws.menu = None;
+                ws.copy_paths(cx);
+                cx.notify()
+            })))
+            .child(item("m-term", "Otwórz terminal tutaj").on_click(cx.listener(|ws, _, _, cx| {
+                ws.menu = None;
+                ws.open_terminal_here(cx);
+                cx.notify()
+            })));
         col = col.child(item("m-paste", "Wklej").on_click(cx.listener(|ws, _, _, cx| {
             ws.menu = None;
             ws.paste(cx)

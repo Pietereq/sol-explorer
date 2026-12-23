@@ -149,8 +149,19 @@ impl Labels {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
+    /// The tags in `file`; `None` when it is missing or does not parse.
+    pub fn read(file: &Path) -> Option<Labels> {
+        std::fs::read_to_string(file).ok().and_then(|s| toml::from_str(&s).ok())
+    }
+    /// Like [`Labels::read`], empty otherwise. A broken file is copied aside first,
+    /// because the next save replaces it.
     pub fn load(file: &Path) -> Labels {
-        std::fs::read_to_string(file).ok().and_then(|s| toml::from_str(&s).ok()).unwrap_or_default()
+        Labels::read(file).unwrap_or_else(|| {
+            if file.exists() {
+                let _ = std::fs::copy(file, file.with_extension("toml.bak"));
+            }
+            Labels::default()
+        })
     }
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
         let text = toml::to_string(self).map_err(std::io::Error::other)?;

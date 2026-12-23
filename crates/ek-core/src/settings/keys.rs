@@ -38,10 +38,14 @@ pub enum Action {
     CopyToOther,
     MoveToOther,
     GlobalSearch,
+    Undo,
+    CopyPath,
+    OpenTerminal,
+    DiskMap,
 }
 
 impl Action {
-    pub const ALL: [Action; 27] = [
+    pub const ALL: [Action; 31] = [
         Action::Copy,
         Action::Cut,
         Action::Paste,
@@ -69,6 +73,10 @@ impl Action {
         Action::CopyToOther,
         Action::MoveToOther,
         Action::GlobalSearch,
+        Action::Undo,
+        Action::CopyPath,
+        Action::OpenTerminal,
+        Action::DiskMap,
     ];
 
     /// The snake_case name used in settings.toml.
@@ -101,6 +109,10 @@ impl Action {
             Action::CopyToOther => "copy_to_other",
             Action::MoveToOther => "move_to_other",
             Action::GlobalSearch => "global_search",
+            Action::Undo => "undo",
+            Action::CopyPath => "copy_path",
+            Action::OpenTerminal => "open_terminal",
+            Action::DiskMap => "disk_map",
         }
     }
 
@@ -119,7 +131,7 @@ impl Default for Keymap {
     /// Windows Explorer's shortcuts, plus `ctrl-,` for settings and `ctrl-shift-s` for sizes.
     fn default() -> Self {
         use Action::*;
-        let pairs: [(&str, Action); 30] = [
+        let pairs: [(&str, Action); 34] = [
             ("ctrl-c", Copy),
             ("ctrl-x", Cut),
             ("ctrl-v", Paste),
@@ -150,6 +162,10 @@ impl Default for Keymap {
             ("shift-f5", CopyToOther),
             ("shift-f6", MoveToOther),
             ("ctrl-shift-f", GlobalSearch),
+            ("ctrl-z", Undo),
+            ("ctrl-shift-c", CopyPath),
+            ("ctrl-shift-o", OpenTerminal),
+            ("ctrl-shift-m", DiskMap),
         ];
         Keymap(pairs.iter().map(|&(k, a)| (k.to_string(), a)).collect())
     }

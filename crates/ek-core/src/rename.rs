@@ -222,6 +222,34 @@ pub fn steps(planned: &[Planned]) -> Vec<(PathBuf, PathBuf)> {
     out
 }
 
+/// Rename without ever replacing another item (`std::fs::rename` replaces files).
+fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    let low = |p: &Path| p.to_string_lossy().to_lowercase();
+    // A change of letter case only "finds" the item itself on Windows.
+    let same_item = cfg!(windows) && low(from) == low(to);
+    if !same_item && std::fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "element o nowej nazwie już istnieje"));
+    }
+    std::fs::rename(from, to)
+}
+
+/// Perform [`steps`] all or nothing: after the first failure the renames already
+/// done are reverted. `Err` holds the messages to show.
+pub fn run_steps(steps: &[(PathBuf, PathBuf)]) -> Result<(), Vec<String>> {
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    for (i, (from, to)) in steps.iter().enumerate() {
+        let Err(e) = rename_no_replace(from, to) else { continue };
+        let mut errors = vec![format!("Nie można zmienić nazwy „{}”: {e}. Żadnej nazwy nie zmieniono.", name(from))];
+        for (from, to) in steps[..i].iter().rev() {
+            if let Err(e) = rename_no_replace(to, from) {
+                errors.push(format!("Nie można przywrócić nazwy „{}” (teraz „{}”): {e}", name(from), name(to)));
+            }
+        }
+        return Err(errors);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +334,21 @@ mod tests {
         }
         assert_eq!(live, [PathBuf::from("/d/a.txt"), PathBuf::from("/d/b.txt")].into());
         assert_eq!(s.len(), 3);
+    }
+
+    #[test]
+    fn a_failed_step_replaces_nothing_and_reverts_the_rest() {
+        let d = tempfile::tempdir().unwrap();
+        let p = |n: &str| d.path().join(n);
+        for n in ["a", "b", "obcy"] {
+            std::fs::write(p(n), n).unwrap();
+        }
+        let steps = [(p("a"), p("a2")), (p("b"), p("obcy"))];
+        assert!(run_steps(&steps).is_err());
+        for n in ["a", "b", "obcy"] {
+            assert_eq!(std::fs::read_to_string(p(n)).unwrap(), n);
+        }
+        assert!(!p("a2").exists());
     }
 
     #[test]

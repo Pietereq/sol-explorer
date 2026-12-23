@@ -118,9 +118,13 @@ fn rar_err(e: unrar::error::UnrarError) -> io::Error {
     }
 }
 
-fn list_rar(file: &Path) -> io::Result<Vec<ArcItem>> {
+fn list_rar(file: &Path, password: Option<&str>) -> io::Result<Vec<ArcItem>> {
     let mut out = Vec::new();
-    for e in unrar::Archive::new(file).open_for_listing().map_err(rar_err)? {
+    let archive = match password {
+        Some(p) => unrar::Archive::with_password(file, p),
+        None => unrar::Archive::new(file),
+    };
+    for e in archive.open_for_listing().map_err(rar_err)? {
         let e = e.map_err(rar_err)?;
         let Some(path) = clean(&e.filename.to_string_lossy()) else { continue };
         out.push(ArcItem { path, is_dir: e.is_directory(), size: e.unpacked_size, modified: dos_time(e.file_time) });
@@ -197,10 +201,20 @@ fn clean(name: &str) -> Option<String> {
 /// Every item, with the folders that only appear inside paths added. ZIP stores local
 /// time without a zone: `local_offset_secs` (local minus UTC) turns it into real time.
 pub fn list(file: &Path, local_offset_secs: i32) -> io::Result<Vec<ArcItem>> {
+    list_with(file, local_offset_secs, None)
+}
+
+/// An error that a password would solve.
+pub fn needs_password(error: &str) -> bool {
+    error.contains("hasłem")
+}
+
+/// [`list`] for archives that hide even their names behind a password (7z, RAR).
+pub fn list_with(file: &Path, local_offset_secs: i32, password: Option<&str>) -> io::Result<Vec<ArcItem>> {
     let raw = match format_of(file) {
         Some(Format::Zip) => list_zip(file, local_offset_secs)?,
-        Some(Format::SevenZ) => list_7z(file)?,
-        Some(Format::Rar) => list_rar(file)?,
+        Some(Format::SevenZ) => list_7z(file, password)?,
+        Some(Format::Rar) => list_rar(file, password)?,
         Some(Format::Tar(c)) => list_tar(file, c)?,
         Some(Format::Single(_)) => vec![single_item(file)],
         None => return Err(io::Error::other("To nie jest obsługiwane archiwum")),
@@ -238,7 +252,7 @@ fn list_zip(file: &Path, local_offset_secs: i32) -> io::Result<Vec<ArcItem>> {
     let mut z = zip::ZipArchive::new(std::fs::File::open(file)?).map_err(io::Error::other)?;
     let mut out = Vec::with_capacity(z.len());
     for i in 0..z.len() {
-        let f = z.by_index(i).map_err(io::Error::other)?;
+        let f = z.by_index_raw(i).map_err(io::Error::other)?; // names are readable without a password
         let Some(path) = f.name().ok().and_then(|n| clean(&n)) else { continue };
         let modified = f.last_modified().and_then(|t| {
             let s = unix_secs(t.year() as i64, t.month() as u32, t.day() as u32, t.hour() as u32, t.minute() as u32, t.second() as u32)
@@ -250,8 +264,9 @@ fn list_zip(file: &Path, local_offset_secs: i32) -> io::Result<Vec<ArcItem>> {
     Ok(out)
 }
 
-fn list_7z(file: &Path) -> io::Result<Vec<ArcItem>> {
-    let r = sevenz_rust2::ArchiveReader::open(file, sevenz_rust2::Password::empty()).map_err(io::Error::other)?;
+fn list_7z(file: &Path, password: Option<&str>) -> io::Result<Vec<ArcItem>> {
+    let password = password.map_or_else(sevenz_rust2::Password::empty, sevenz_rust2::Password::from);
+    let r = sevenz_rust2::ArchiveReader::open(file, password).map_err(lib_err)?;
     Ok(r.archive()
         .files
         .iter()
@@ -285,49 +300,106 @@ pub fn children<'a>(items: &'a [ArcItem], inner: &str) -> Vec<&'a ArcItem> {
         .collect()
 }
 
+/// The name each requested item gets in `dest`: its own, or "name (2)" when that
+/// is taken, so extracting never writes over what is already there.
+fn top_names<'a>(requested: &'a [String], dest: &Path) -> Vec<(&'a str, String)> {
+    let mut used = std::collections::HashSet::new();
+    requested
+        .iter()
+        .map(|r| {
+            let leaf = r.rsplit('/').next().unwrap_or(r);
+            let mut name = crate::unique_name(dest, leaf);
+            let mut n = 2;
+            while !used.insert(name.to_lowercase()) {
+                name = crate::unique_name(dest, &format!("{leaf} ({n})"));
+                n += 1;
+            }
+            (r.as_str(), name)
+        })
+        .collect()
+}
+
 /// Where an inside path goes under `dest`, given the requested item it belongs to.
-fn target_for(name: &str, requested: &[String], dest: &Path) -> Option<PathBuf> {
-    let r = requested.iter().find(|r| name == r.as_str() || name.starts_with(&format!("{r}/")))?;
-    let base = r.rsplit_once('/').map_or(0, |(p, _)| p.len() + 1);
-    Some(dest.join(&name[base..]))
+fn target_for(name: &str, tops: &[(&str, String)], dest: &Path) -> Option<PathBuf> {
+    tops.iter().find_map(|(r, top)| {
+        if name == *r {
+            return Some(dest.join(top));
+        }
+        let rest = name.strip_prefix(*r)?.strip_prefix('/')?;
+        Some(dest.join(top).join(rest))
+    })
+}
+
+/// `t`, or a free name next to it (an archive can hold two names that differ only
+/// in letter case).
+fn free_path(t: PathBuf) -> PathBuf {
+    match (t.exists(), t.parent(), t.file_name()) {
+        (true, Some(dir), Some(leaf)) => dir.join(crate::unique_name(dir, &leaf.to_string_lossy())),
+        _ => t,
+    }
 }
 
 /// Extract the given inside paths (folders with everything in them) into `dest`,
 /// keeping each item's own name at the top. Returns the top-level paths written.
 /// `done` counts bytes written (for progress against the listed sizes).
 pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken, done: &AtomicU64) -> io::Result<Vec<PathBuf>> {
-    let tops: Vec<PathBuf> = inners.iter().filter_map(|r| target_for(r, inners, dest)).collect();
+    extract_with(file, None, inners, dest, cancel, done)
+}
+
+/// [`extract`] for a password-protected ZIP, 7z or RAR.
+pub fn extract_with(
+    file: &Path,
+    password: Option<&str>,
+    inners: &[String],
+    dest: &Path,
+    cancel: &CancelToken,
+    done: &AtomicU64,
+) -> io::Result<Vec<PathBuf>> {
+    let names = top_names(inners, dest);
+    let tops: Vec<PathBuf> = names.iter().map(|(_, n)| dest.join(n)).collect();
     let write = |name: &str, is_dir: bool, data: &mut dyn io::Read| -> io::Result<()> {
-        let Some(t) = target_for(name, inners, dest) else { return Ok(()) };
+        let Some(t) = target_for(name, &names, dest) else { return Ok(()) };
         if is_dir {
             return std::fs::create_dir_all(&t);
         }
         if let Some(p) = t.parent() {
             std::fs::create_dir_all(p)?;
         }
-        io::copy(&mut Counted { inner: data, done }, &mut std::fs::File::create(&t)?)?;
+        let t = free_path(t);
+        let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&t)?;
+        if let Err(e) = io::copy(&mut Counted { inner: data, done }, &mut out) {
+            // Don't leave a cut-off file behind.
+            drop(out);
+            let _ = std::fs::remove_file(&t);
+            return Err(e);
+        }
         Ok(())
     };
     let cancelled = || io::Error::new(io::ErrorKind::Interrupted, "Anulowano");
+    let sevenz_password = || password.map_or_else(sevenz_rust2::Password::empty, sevenz_rust2::Password::from);
     match format_of(file) {
         Some(Format::Zip) => {
             let mut z = zip::ZipArchive::new(std::fs::File::open(file)?).map_err(io::Error::other)?;
             for i in 0..z.len() {
                 if cancel.checkpoint() {
-                    return Err(io::Error::new(io::ErrorKind::Interrupted, "Anulowano"));
+                    return Err(cancelled());
                 }
-                let mut f = z.by_index(i).map_err(lib_err)?;
+                let mut f = match password {
+                    Some(p) => z.by_index_decrypt(i, p.as_bytes()),
+                    None => z.by_index(i),
+                }
+                .map_err(lib_err)?;
                 let Some(name) = f.name().ok().and_then(|n| clean(&n)) else { continue };
                 let is_dir = f.is_dir();
                 write(&name, is_dir, &mut f)?;
             }
         }
         Some(Format::SevenZ) => {
-            let mut r = sevenz_rust2::ArchiveReader::open(file, sevenz_rust2::Password::empty()).map_err(io::Error::other)?;
+            let mut r = sevenz_rust2::ArchiveReader::open(file, sevenz_password()).map_err(lib_err)?;
             let mut failed: Option<io::Error> = None;
             r.for_each_entries(|e, data| {
                 if cancel.checkpoint() {
-                    failed = Some(io::Error::new(io::ErrorKind::Interrupted, "Anulowano"));
+                    failed = Some(cancelled());
                     return Ok(false);
                 }
                 if let Some(name) = clean(e.name()) {
@@ -344,13 +416,17 @@ pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken
             }
         }
         Some(Format::Rar) => {
-            let mut a = unrar::Archive::new(file).open_for_processing().map_err(rar_err)?;
+            let archive = match password {
+                Some(p) => unrar::Archive::with_password(file, p),
+                None => unrar::Archive::new(file),
+            };
+            let mut a = archive.open_for_processing().map_err(rar_err)?;
             while let Some(h) = a.read_header().map_err(rar_err)? {
                 if cancel.checkpoint() {
                     return Err(cancelled());
                 }
                 let e = h.entry();
-                let target = clean(&e.filename.to_string_lossy()).and_then(|n| target_for(&n, inners, dest));
+                let target = clean(&e.filename.to_string_lossy()).and_then(|n| target_for(&n, &names, dest));
                 a = match target {
                     Some(t) if e.is_directory() => {
                         std::fs::create_dir_all(&t)?;
@@ -361,7 +437,7 @@ pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken
                             std::fs::create_dir_all(p)?;
                         }
                         let size = e.unpacked_size;
-                        let next = h.extract_to(&t).map_err(rar_err)?;
+                        let next = h.extract_to(free_path(t)).map_err(rar_err)?;
                         done.fetch_add(size, Ordering::Relaxed);
                         next
                     }
@@ -386,7 +462,7 @@ pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken
         }
         Some(Format::Single(c)) => {
             let name = stem_name(file);
-            if target_for(&name, inners, dest).is_some() {
+            if target_for(&name, &names, dest).is_some() {
                 write(&name, false, &mut decompress(file, c)?)?;
             }
         }
@@ -401,6 +477,50 @@ pub fn extract(file: &Path, inners: &[String], dest: &Path, cancel: &CancelToken
     Ok(tops)
 }
 
+/// Pack files and folders into a new ZIP at `target` (which must not exist yet).
+/// A cancelled or failed run leaves no file behind. `done` counts bytes read.
+pub fn create_zip(sources: &[PathBuf], target: &Path, cancel: &CancelToken, done: &AtomicU64) -> io::Result<()> {
+    fn add(
+        w: &mut zip::ZipWriter<std::fs::File>,
+        p: &Path,
+        name: String,
+        skip: &Path,
+        cancel: &CancelToken,
+        done: &AtomicU64,
+    ) -> io::Result<()> {
+        if cancel.checkpoint() {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "Anulowano"));
+        }
+        let meta = std::fs::symlink_metadata(p)?;
+        // Links are left out: following them could pack half the disk, or loop.
+        if meta.is_symlink() || p == skip {
+            return Ok(());
+        }
+        let opt = zip::write::SimpleFileOptions::default().large_file(meta.len() >= u32::MAX as u64);
+        if meta.is_dir() {
+            w.add_directory(format!("{name}/"), opt).map_err(io::Error::other)?;
+            for e in std::fs::read_dir(p)? {
+                let e = e?;
+                add(w, &e.path(), format!("{name}/{}", e.file_name().to_string_lossy()), skip, cancel, done)?;
+            }
+        } else {
+            let data = std::fs::File::open(p)?;
+            w.start_file(name, opt).map_err(io::Error::other)?;
+            io::copy(&mut Counted { inner: data, done }, w)?;
+        }
+        Ok(())
+    }
+    let out = std::fs::OpenOptions::new().write(true).create_new(true).open(target)?;
+    let mut w = zip::ZipWriter::new(out);
+    let result = sources
+        .iter()
+        .try_for_each(|s| add(&mut w, s, file_name(s), target, cancel, done))
+        .and_then(|()| w.finish().map(drop).map_err(io::Error::other));
+    if result.is_err() {
+        let _ = std::fs::remove_file(target);
+    }
+    result
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,6 +585,57 @@ mod tests {
         std::fs::create_dir(&out2).unwrap();
         extract(&zip, &["docs/img".into()], &out2, &CancelToken::new(), &AtomicU64::new(0)).unwrap();
         assert!(out2.join("img/b.png").exists());
+    }
+
+    #[test]
+    fn extracting_never_overwrites() {
+        let d = tempfile::tempdir().unwrap();
+        let zip = make_zip(d.path());
+        let out = d.path().join("out");
+        std::fs::create_dir_all(out.join("docs")).unwrap();
+        std::fs::write(out.join("readme.txt"), "moje").unwrap();
+        std::fs::write(out.join("docs/a.txt"), "moje").unwrap();
+        let written = extract(&zip, &["docs".into(), "readme.txt".into()], &out, &CancelToken::new(), &AtomicU64::new(0)).unwrap();
+        assert_eq!(std::fs::read_to_string(out.join("readme.txt")).unwrap(), "moje");
+        assert_eq!(std::fs::read_to_string(out.join("docs/a.txt")).unwrap(), "moje");
+        assert_eq!(written, [out.join("docs (2)"), out.join("readme (2).txt")]);
+        assert_eq!(std::fs::read_to_string(out.join("docs (2)/a.txt")).unwrap(), "aaaa");
+        assert_eq!(std::fs::read_to_string(out.join("readme (2).txt")).unwrap(), "hej");
+    }
+
+    #[test]
+    fn created_zip_extracts_back_and_replaces_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("projekt");
+        std::fs::create_dir_all(src.join("pusty")).unwrap();
+        std::fs::write(src.join("zażółć.txt"), "gęśl").unwrap();
+        let zip = d.path().join("projekt.zip");
+        create_zip(std::slice::from_ref(&src), &zip, &CancelToken::new(), &AtomicU64::new(0)).unwrap();
+        assert!(create_zip(std::slice::from_ref(&src), &zip, &CancelToken::new(), &AtomicU64::new(0)).is_err());
+        let out = d.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        extract(&zip, &["projekt".into()], &out, &CancelToken::new(), &AtomicU64::new(0)).unwrap();
+        assert_eq!(std::fs::read_to_string(out.join("projekt/zażółć.txt")).unwrap(), "gęśl");
+        assert!(out.join("projekt/pusty").is_dir());
+    }
+
+    #[test]
+    fn password_protected_zip() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("tajne.zip");
+        let mut w = zip::ZipWriter::new(std::fs::File::create(&f).unwrap());
+        let opt = zip::write::SimpleFileOptions::default().with_aes_encryption(zip::AesMode::Aes256, "sezam");
+        w.start_file("a.txt", opt).unwrap();
+        w.write_all(b"hej").unwrap();
+        w.finish().unwrap();
+        let run = |pw: Option<&str>, out: &str| {
+            let out = d.path().join(out);
+            std::fs::create_dir(&out).unwrap();
+            extract_with(&f, pw, &["a.txt".into()], &out, &CancelToken::new(), &AtomicU64::new(0)).map(|_| out)
+        };
+        assert!(run(None, "bez").unwrap_err().to_string().contains("hasłem"));
+        assert!(run(Some("zle"), "zle").unwrap_err().to_string().contains("hasłem"));
+        assert_eq!(std::fs::read_to_string(run(Some("sezam"), "ok").unwrap().join("a.txt")).unwrap(), "hej");
     }
 
     #[test]

@@ -106,12 +106,26 @@ fn split_counter(stem: &str) -> Option<(&str, u64)> {
 pub fn conflicts(sources: &[std::path::PathBuf], dest: &std::path::Path) -> Vec<(std::path::PathBuf, std::path::PathBuf)> {
     sources
         .iter()
-        .filter(|s| s.parent() != Some(dest))
+        .filter(|s| s.parent().is_none_or(|p| path_key(p) != path_key(dest)))
         .filter_map(|s| {
             let target = dest.join(s.file_name()?);
             std::fs::symlink_metadata(&target).is_ok().then(|| (s.clone(), target))
         })
         .collect()
+}
+
+/// How the file system compares paths: Windows ignores letter case.
+fn path_key(p: &Path) -> std::path::PathBuf {
+    if cfg!(windows) { p.to_string_lossy().to_lowercase().into() } else { p.to_path_buf() }
+}
+
+/// "Replace" removes the existing targets first. True when that would also remove
+/// something being copied or moved (e.g. `C:\a\x\x` pasted into `C:\a`).
+pub fn replace_destroys_source(sources: &[std::path::PathBuf], conflicts: &[(std::path::PathBuf, std::path::PathBuf)]) -> bool {
+    conflicts.iter().any(|(_, target)| {
+        let target = path_key(target);
+        sources.iter().any(|s| path_key(s).starts_with(&target))
+    })
 }
 
 #[cfg(test)]
@@ -176,6 +190,19 @@ mod tests {
         assert_eq!(unique_name(d.path(), "v1.2"), "v1.2 (2)");
         fs::write(d.path().join(".gitignore"), b"").unwrap();
         assert_eq!(unique_name(d.path(), ".gitignore"), ".gitignore (2)");
+    }
+
+    #[test]
+    fn replace_must_not_remove_a_source() {
+        let d = tempfile::tempdir().unwrap();
+        let inner = d.path().join("x").join("x");
+        std::fs::create_dir_all(&inner).unwrap();
+        let sources = vec![inner];
+        let c = conflicts(&sources, d.path());
+        assert_eq!(c.len(), 1);
+        assert!(replace_destroys_source(&sources, &c));
+        let other = vec![d.path().join("y").join("x")];
+        assert!(!replace_destroys_source(&other, &conflicts(&other, d.path())));
     }
 
     #[test]

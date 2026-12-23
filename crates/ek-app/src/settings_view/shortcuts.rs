@@ -35,6 +35,10 @@ pub fn action_label(a: Action) -> &'static str {
         Action::CopyToOther => "Kopiuj do drugiego panelu",
         Action::MoveToOther => "Przenieś do drugiego panelu",
         Action::GlobalSearch => "Szukaj na całym komputerze",
+        Action::Undo => "Cofnij ostatnią operację",
+        Action::CopyPath => "Kopiuj ścieżkę",
+        Action::OpenTerminal => "Otwórz terminal tutaj",
+        Action::DiskMap => "Mapa rozmiarów folderu",
     }
 }
 

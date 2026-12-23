@@ -64,7 +64,8 @@ pub fn parse(args: &[String], cwd: &Path, kind: impl Fn(&Path) -> Option<bool>) 
         if lower.starts_with("::") {
             return if lower.starts_with(THIS_PC_CLSID) { StartTarget::ThisPc } else { StartTarget::Default };
         }
-        if lower.starts_with('-') || (lower.starts_with('/') && cfg!(windows)) {
+        // "/x" is a switch unless something with that name exists ("/dir" is a valid path).
+        if lower.starts_with('-') || (lower.starts_with('/') && cfg!(windows) && kind(Path::new(a)).is_none()) {
             continue; // unknown switch
         }
         return resolve(a, cwd, select, &kind);
@@ -141,8 +142,12 @@ mod tests {
     }
 
     fn kind(p: &Path) -> Option<bool> {
+        // cwd.join adds a backslash on Windows.
         let s = p.to_str()?;
-        if s == at("") || s == at("sub") || s == "C:\\" {
+        let s = s.replace('\\', "/");
+        let s = s.as_str();
+        let at = |rel: &str| at(rel).replace('\\', "/");
+        if s == at("") || s == at("sub") || s == "C:/" {
             Some(true)
         } else if s == at("a.txt") {
             Some(false)
