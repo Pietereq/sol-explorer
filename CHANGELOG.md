@@ -1,5 +1,10 @@
 # Changelog
 
+## Niewydane
+
+### Naprawione błędy
+- Cofanie (Ctrl+Z) nie działało, gdy ścieżka folderu była zapisana inaczej niż na dysku (np. inna wielkość liter).
+
 ## 0.5.0
 
 ### Nowe funkcje

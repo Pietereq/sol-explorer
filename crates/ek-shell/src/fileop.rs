@@ -185,6 +185,12 @@ mod win {
         m.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn shell_spelling(p: &Path) -> Option<PathBuf> {
+        let w = wide_shell(p);
+        let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) }.ok()?;
+        item_path(&item)
+    }
+
     fn sta_perform(op: &Op, cancel: &CancelToken, tx: &Sender<Msg>, total: Option<u64>) -> Result<(), String> {
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
         if hr.is_err() {
@@ -354,7 +360,8 @@ mod win {
             current: Mutex::new(op.sources.first().cloned().unwrap_or_default()),
             first_error: Mutex::new(None),
             failed_verb,
-            sources: op.sources.iter().cloned().collect(),
+            // As the shell spells them: typed case and short (8.3) names differ.
+            sources: op.sources.iter().flat_map(|p| [Some(p.clone()), shell_spelling(p)]).flatten().collect(),
         });
         let sink: IFileOperationProgressSink = Sink(state.clone()).into();
         let cookie = unsafe { fo.Advise(&sink) }.map_err(|e| format!("{failed_verb}: {}", win_err(&e)))?;
@@ -510,8 +517,10 @@ mod tests {
     fn smoke_undo_through_the_recycle_bin() {
         use ek_core::undo::{run, steps_for};
         let d = tempfile::tempdir().unwrap();
-        let file = d.path().join("zażółć.txt");
-        let folder = d.path().join("folder");
+        // The folder is spelled differently from the disk, as typed paths and short names are.
+        let typed = PathBuf::from(d.path().to_string_lossy().to_uppercase());
+        let file = typed.join("zażółć.txt");
+        let folder = typed.join("folder");
         std::fs::write(&file, "treść").unwrap();
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join("w środku.txt"), "x").unwrap();
