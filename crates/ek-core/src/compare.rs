@@ -20,11 +20,11 @@ pub enum DiffKind {
 impl DiffKind {
     pub fn label(self) -> &'static str {
         match self {
-            DiffKind::OnlyLeft => "Tylko w lewym",
-            DiffKind::OnlyRight => "Tylko w prawym",
-            DiffKind::NewerLeft => "Nowszy w lewym",
-            DiffKind::NewerRight => "Nowszy w prawym",
-            DiffKind::Different => "Różna zawartość",
+            DiffKind::OnlyLeft => crate::tr("Tylko w lewym", "Only in the left"),
+            DiffKind::OnlyRight => crate::tr("Tylko w prawym", "Only in the right"),
+            DiffKind::NewerLeft => crate::tr("Nowszy w lewym", "Newer in the left"),
+            DiffKind::NewerRight => crate::tr("Nowszy w prawym", "Newer in the right"),
+            DiffKind::Different => crate::tr("Różna zawartość", "Different contents"),
         }
     }
 }

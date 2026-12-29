@@ -1,5 +1,6 @@
 //! Colour tags in the UI: dots next to names, a tinted folder icon, the colour row in
 //! the context menu and the "Tagi" list in the sidebar.
+use crate::a11y::{Accessible, toggled};
 use crate::assets::icon;
 use crate::theme::Tokens;
 use crate::workspace::Workspace;
@@ -56,6 +57,8 @@ impl Workspace {
             row = row.child(
                 div()
                     .id(SharedString::from(format!("tag-{c:?}")))
+                    .control(gpui::Role::CheckBox, format!("Tag: {}", c.label()), t)
+                    .aria_toggled(toggled(on))
                     .size(px(16.))
                     .rounded_full()
                     .bg(tag_color(c))
@@ -74,12 +77,13 @@ impl Workspace {
             row = row.child(
                 div()
                     .id("tag-clear")
+                    .control(gpui::Role::Button, ek_core::tr("Usuń tagi", "Remove tags"), t)
                     .ml(px(2.))
                     .cursor_pointer()
                     .rounded(t.radius / 2.)
                     .hover(|s| s.bg(t.hover))
                     .child(icon("x", px(14.), t.text_muted))
-                    .tooltip(|_, cx| crate::jobs_panel::tooltip("Usuń tagi", cx))
+                    .tooltip(|_, cx| crate::jobs_panel::tooltip(ek_core::tr("Usuń tagi", "Remove tags"), cx))
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         ws.menu = None;
                         ws.clear_tags(&paths, cx);
@@ -101,6 +105,8 @@ impl Workspace {
                 let count = self.labels.tagged(c).len();
                 div()
                     .id(SharedString::from(format!("side-tag-{c:?}")))
+                    .control(gpui::Role::Link, format!("Tag: {}, {count}", c.label()), t)
+                    .aria_selected(active)
                     .mx(t.sp_half())
                     .px(t.spacing)
                     .h(t.row_height)

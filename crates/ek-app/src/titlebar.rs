@@ -1,4 +1,5 @@
 //! Own title bar (Arke-style): navigation on the left, search in the middle, window buttons right.
+use crate::a11y::{Accessible, icon_button_name, toggled};
 use crate::assets::icon;
 use crate::theme::{Elevation, Tokens, tokens};
 use crate::workspace::Workspace;
@@ -12,6 +13,7 @@ impl Workspace {
     pub fn nav_button(&self, id: &'static str, name: &'static str, enabled: bool, t: &Tokens, cx: &mut Context<Self>, f: fn(&mut Workspace, &mut Context<Workspace>)) -> AnyElement {
         div()
             .id(id)
+            .control(gpui::Role::Button, icon_button_name(id), t)
             .size(px(30.))
             .occlude()
             .flex()
@@ -34,6 +36,7 @@ impl Workspace {
         let close = matches!(area, WindowControlArea::Close);
         div()
             .id(id)
+            .says(gpui::Role::Button, icon_button_name(id))
             .w(px(46.))
             .h_full()
             .flex()
@@ -58,9 +61,9 @@ impl Workspace {
         let deep_on = self.settings.filter_subfolders;
         let deep_info = self.active_view().filter(|_| !filter_empty && deep_on).and_then(|v| {
             if v.deep_busy {
-                Some(if v.deep.is_empty() { "szukam w podfolderach…".to_string() } else { format!("+{} · szukam…", v.deep.len()) })
+                Some(if v.deep.is_empty() { ek_core::tr("szukam w podfolderach…", "searching subfolders…").to_string() } else { ek_core::trf!("+{} · szukam…", "+{} · searching…", v.deep.len()) })
             } else if !v.deep.is_empty() {
-                Some(format!("+{} w podfolderach", v.deep.len()))
+                Some(ek_core::trf!("+{} w podfolderach", "+{} in subfolders", v.deep.len()))
             } else {
                 None
             }
@@ -114,6 +117,8 @@ impl Workspace {
                     .child(
                         div()
                             .id("search-subfolders")
+                            .control(gpui::Role::CheckBox, ek_core::tr("Szukaj też w podfolderach", "Search subfolders too"), &t)
+                            .aria_toggled(toggled(deep_on))
                             .flex_none()
                             .size(px(22.))
                             .flex()
@@ -125,7 +130,7 @@ impl Workspace {
                             .hover(|s| s.bg(t.hover))
                             .child(icon("folder-tree", px(14.), if deep_on { t.accent } else { t.text_muted }))
                             .tooltip(move |_, cx| {
-                                crate::jobs_panel::tooltip(if deep_on { "Szukam też w podfolderach (kliknij, żeby wyłączyć)" } else { "Szukaj też w podfolderach" }, cx)
+                                crate::jobs_panel::tooltip(if deep_on { ek_core::tr("Szukam też w podfolderach (kliknij, żeby wyłączyć)", "Searching subfolders too (click to turn off)") } else { ek_core::tr("Szukaj też w podfolderach", "Search subfolders too") }, cx)
                             })
                             .on_click(cx.listener(|ws, _, _, cx| ws.toggle_filter_subfolders(cx))),
                     ),

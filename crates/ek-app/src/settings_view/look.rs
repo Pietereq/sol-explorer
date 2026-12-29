@@ -2,6 +2,7 @@
 //! window backdrop and surface styles. The detailed theme editor lives in `appearance.rs`
 //! under "Zaawansowane".
 use super::{Click, SettingsPage, checkbox, input_box, stepper};
+use crate::a11y::{Accessible, toggled};
 use crate::assets::icon;
 use crate::text_input::InputEvent;
 use crate::theme::{Elevation, Raised, Tokens};
@@ -79,9 +80,11 @@ fn mini_window(c: &Colors, radius: f32) -> Div {
 }
 
 /// Selectable card: accent ring when `active`, faint ring on hover otherwise.
-fn ring(id: impl Into<SharedString>, active: bool, t: &Tokens) -> Stateful<Div> {
+fn ring(id: impl Into<SharedString>, says: impl Into<SharedString>, active: bool, t: &Tokens) -> Stateful<Div> {
     div()
         .id(id.into())
+        .control(gpui::Role::RadioButton, says, t)
+        .aria_toggled(toggled(active))
         .flex()
         .flex_col()
         .p(px(3.))
@@ -194,6 +197,8 @@ fn segmented(id: &str, options: Vec<(&'static str, bool, Click)>, t: &Tokens) ->
         .children(options.into_iter().map(|(label, selected, click)| {
             div()
                 .id(SharedString::from(format!("{id}-{label}")))
+                .control(gpui::Role::RadioButton, label, t)
+                .aria_toggled(toggled(selected))
                 .px(t.spacing * 1.25)
                 .h(t.row_height * 0.9)
                 .flex()
@@ -212,9 +217,11 @@ fn segmented(id: &str, options: Vec<(&'static str, bool, Click)>, t: &Tokens) ->
 const DOT: f32 = 24.;
 
 /// A round accent dot with a ring when selected.
-fn dot(id: impl Into<SharedString>, color: Hsla, selected: bool, t: &Tokens) -> Stateful<Div> {
+fn dot(id: impl Into<SharedString>, says: &'static str, color: Hsla, selected: bool, t: &Tokens) -> Stateful<Div> {
     div()
         .id(id.into())
+        .control(gpui::Role::RadioButton, ek_core::trf!("Kolor akcentu: {says}", "Accent color: {says}"), t)
+        .aria_toggled(toggled(selected))
         .size(px(DOT + 8.))
         .flex()
         .flex_none()
@@ -298,9 +305,9 @@ impl SettingsPage {
         let dark = preview_colors(themes, &a.dark_theme, a);
         let r = base.radius;
         let modes: [(ModeChoice, &str, &'static str, &str); 3] = [
-            (ModeChoice::Light, "Jasny", "sun", "light"),
-            (ModeChoice::Dark, "Ciemny", "moon", "dark"),
-            (ModeChoice::System, "Jak w systemie", "sun-moon", "system"),
+            (ModeChoice::Light, ek_core::tr("Jasny", "Light"), "sun", "light"),
+            (ModeChoice::Dark, ek_core::tr("Ciemny", "Dark"), "moon", "dark"),
+            (ModeChoice::System, ek_core::tr("Jak w systemie", "Same as Windows"), "sun-moon", "system"),
         ];
         let mode_cards = modes.into_iter().map(|(choice, label, ic, key)| {
             let active = current_mode == choice;
@@ -312,7 +319,7 @@ impl SettingsPage {
                     .child(div().w(relative(0.5)).h_full().overflow_hidden().child(mini_window(&light, r)))
                     .child(div().w(relative(0.5)).h_full().overflow_hidden().child(mini_window(&dark, r))),
             };
-            ring(format!("set-mode-{key}"), active, t)
+            ring(format!("set-mode-{key}"), label, active, t)
                 .child(preview)
                 .child(
                     div()
@@ -329,18 +336,18 @@ impl SettingsPage {
                 .on_click(cx.listener(move |p, _, _, cx| p.choose_mode(choice, cx)))
         });
         let mode_note = match a.mode {
-            Mode::System => format!(
-                "Okno przełącza się samo: jasny „{}”, ciemny „{}”. Teraz: {}.",
-                a.light_theme,
-                a.dark_theme,
-                if system_dark { "ciemny" } else { "jasny" }
+            Mode::System => ek_core::trf!(
+                "Okno przełącza się samo: jasny „{}”, ciemny „{}”. Teraz: {}.", "The window switches by itself: light “{}”, dark “{}”. Now: {}.",
+                settings::theme_label(&a.light_theme),
+                settings::theme_label(&a.dark_theme),
+                if system_dark { ek_core::tr("ciemny", "dark") } else { ek_core::tr("jasny", "light") }
             ),
-            Mode::Manual => "Jasny i Ciemny używają motywów wybranych niżej w galerii.".to_string(),
+            Mode::Manual => ek_core::tr("Jasny i Ciemny używają motywów wybranych niżej w galerii.", "Light and Dark use the themes chosen in the gallery below.").to_string(),
         };
         out.push(section(
             "sun-moon",
-            "Tryb",
-            "Jasny, ciemny albo zgodnie z ustawieniem Windows",
+            ek_core::tr("Tryb", "Mode"),
+            ek_core::tr("Jasny, ciemny albo zgodnie z ustawieniem Windows", "Light, dark or the same as Windows"),
             vec![
                 div().grid().grid_cols(3).gap(t.spacing * 1.5).children(mode_cards).into_any_element(),
                 div().text_size(t.font_size * 0.88).text_color(t.text_muted).child(mode_note).into_any_element(),
@@ -350,12 +357,12 @@ impl SettingsPage {
 
         // ---- Motyw ----
         let mut gallery: Vec<AnyElement> = Vec::new();
-        for (group, want_dark) in [("Ciemne", true), ("Jasne", false)] {
+        for (group, want_dark) in [(ek_core::tr("Ciemne", "Dark"), true), (ek_core::tr("Jasne", "Light"), false)] {
             let members: Vec<&Theme> = themes.iter().filter(|th| th.is_dark() == want_dark).collect();
             if members.is_empty() {
                 continue;
             }
-            let slot = if a.mode == Mode::System { if want_dark { " · dla trybu ciemnego" } else { " · dla trybu jasnego" } } else { "" };
+            let slot = if a.mode == Mode::System { if want_dark { ek_core::tr(" · dla trybu ciemnego", " · for dark mode") } else { ek_core::tr(" · dla trybu jasnego", " · for light mode") } } else { "" };
             gallery.push(
                 div()
                     .flex()
@@ -374,7 +381,7 @@ impl SettingsPage {
                 let colors = preview_colors(themes, &th.name, a);
                 let name = th.name.clone();
                 let user = !super::appearance::is_bundled(&th.name, &self.bundled);
-                ring(SharedString::from(format!("set-gal-{}", th.name)), picked, t)
+                ring(SharedString::from(format!("set-gal-{}", th.name)), ek_core::trf!("Motyw: {}", "Theme: {}", settings::theme_label(&th.name)), picked, t)
                     .child(frame(64., t).child(mini_window(&colors, th.radius)))
                     .child(
                         div()
@@ -386,7 +393,7 @@ impl SettingsPage {
                             .pb(px(2.))
                             .min_w_0()
                             .child(div().size(px(8.)).flex_none().rounded_full().bg(hsla(th.colors.accent)))
-                            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_size(t.font_size * 0.92).child(th.name.clone()))
+                            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_size(t.font_size * 0.92).child(settings::theme_label(&th.name)))
                             .when(user, |d| d.child(icon("pencil", px(11.), t.text_muted)))
                             .when(picked, |d| d.child(check_badge(t))),
                     )
@@ -394,7 +401,7 @@ impl SettingsPage {
             });
             gallery.push(div().grid().grid_cols(4).gap(t.spacing).children(cards).into_any_element());
         }
-        out.push(section("palette", "Motyw", "Kolory okna — kliknij, aby wybrać", gallery, t));
+        out.push(section("palette", ek_core::tr("Motyw", "Theme"), ek_core::tr("Kolory okna — kliknij, aby wybrać", "Window colors: click to choose"), gallery, t));
 
         // ---- Kolor akcentu ----
         let choice = settings::accent_choice(a.accent);
@@ -402,9 +409,9 @@ impl SettingsPage {
         let mut dots: Vec<AnyElement> = Vec::new();
         let label_of = |c: AccentChoice| -> String {
             match c {
-                AccentChoice::FromTheme => "Z motywu".into(),
-                AccentChoice::Preset(i) => ACCENTS[i].0.into(),
-                AccentChoice::Custom(c) => format!("Własny {}", Rgba(c.0 | 0xff)),
+                AccentChoice::FromTheme => ek_core::tr("Z motywu", "From theme").into(),
+                AccentChoice::Preset(i) => ek_core::tr(ACCENTS[i].0.0, ACCENTS[i].0.1).into(),
+                AccentChoice::Custom(c) => ek_core::trf!("Własny {}", "Custom {}", Rgba(c.0 | 0xff)),
             }
         };
         // Each dot cell is DOT+8 wide; the selected one carries its name underneath.
@@ -431,19 +438,20 @@ impl SettingsPage {
         };
         let sel = matches!(choice, AccentChoice::FromTheme);
         dots.push(cell(
-            dot("set-acc-theme", theme_accent, sel, t)
-                .tooltip(|_, cx| crate::jobs_panel::tooltip("Z motywu", cx))
+            dot("set-acc-theme", ek_core::tr("Z motywu", "From theme"), theme_accent, sel, t)
+                .tooltip(|_, cx| crate::jobs_panel::tooltip(ek_core::tr("Z motywu", "From theme"), cx))
                 .child(dot_fill(theme_accent).child(icon(if sel { "check" } else { "palette" }, px(13.), hsla(settings::appearance::readable_on(base.colors.accent)))))
                 .on_click(cx.listener(|p, _, _, cx| p.set_accent(None, cx))),
             sel,
             label_of(AccentChoice::FromTheme),
         ));
         dots.push(div().w(px(1.)).h(px(DOT)).mx(t.sp_half()).bg(t.border).into_any_element());
-        for (i, &(name, c)) in ACCENTS.iter().enumerate() {
+        for (i, &((pl, en), c)) in ACCENTS.iter().enumerate() {
+            let name = ek_core::tr(pl, en);
             let sel = choice == AccentChoice::Preset(i);
             let color = hsla(Rgba(c));
             dots.push(cell(
-                dot(format!("set-acc-{i}"), color, sel, t)
+                dot(format!("set-acc-{i}"), name, color, sel, t)
                     .tooltip(move |_, cx| crate::jobs_panel::tooltip(name, cx))
                     .child(dot_fill(color).when(sel, |d| d.child(icon("check", px(13.), hsla(settings::appearance::readable_on(Rgba(c)))))))
                     .on_click(cx.listener(move |p, _, _, cx| p.set_accent(Some(Rgba(c)), cx))),
@@ -457,8 +465,8 @@ impl SettingsPage {
         };
         dots.push(div().w(px(1.)).h(px(DOT)).mx(t.sp_half()).bg(t.border).into_any_element());
         dots.push(cell(
-            dot("set-acc-custom", custom.map(hsla).unwrap_or(t.text_muted), custom.is_some(), t)
-                .tooltip(|_, cx| crate::jobs_panel::tooltip("Własny kolor", cx))
+            dot("set-acc-custom", ek_core::tr("Własny kolor", "Custom color"), custom.map(hsla).unwrap_or(t.text_muted), custom.is_some(), t)
+                .tooltip(|_, cx| crate::jobs_panel::tooltip(ek_core::tr("Własny kolor", "Custom color"), cx))
                 .child(match custom {
                     Some(c) => dot_fill(hsla(Rgba(c.0 | 0xff))).child(icon("check", px(13.), hsla(settings::appearance::readable_on(Rgba(c.0 | 0xff))))),
                     None => dot_fill(gpui::transparent_black()).border_1().border_dashed().border_color(t.text_muted).child(icon("pipette", px(13.), t.text_muted)),
@@ -473,14 +481,14 @@ impl SettingsPage {
         let accent_err = self.accent_error;
         out.push(section(
             "droplet",
-            "Kolor akcentu",
-            "Przyciski, zaznaczenie i wyróżnienia",
+            ek_core::tr("Kolor akcentu", "Accent color"),
+            ek_core::tr("Przyciski, zaznaczenie i wyróżnienia", "Buttons, selection and highlights"),
             vec![
                 div().flex().items_center().gap(px(2.)).mb(px(22.)).children(dots).into_any_element(),
                 separator(t),
                 line(
-                    "Własny…",
-                    Some(if accent_err { "Nieprawidłowy kolor — wpisz #rrggbb" } else { "Wpisz kolor w formacie #rrggbb" }),
+                    ek_core::tr("Własny…", "Custom…"),
+                    Some(if accent_err { ek_core::tr("Nieprawidłowy kolor — wpisz #rrggbb", "Invalid color: type #rrggbb") } else { ek_core::tr("Wpisz kolor w formacie #rrggbb", "Type a color as #rrggbb") }),
                     div()
                         .flex()
                         .items_center()
@@ -491,7 +499,7 @@ impl SettingsPage {
                     t,
                 ),
                 separator(t),
-                checkbox("set-acc-sel", "Zaznaczenie w kolorze akcentu", a.selection_from_accent, t)
+                checkbox("set-acc-sel", ek_core::tr("Zaznaczenie w kolorze akcentu", "Selection in the accent color"), a.selection_from_accent, t)
                     .on_click(cx.listener(|p, _, _, cx| p.edit_look(cx, |a| a.selection_from_accent = !a.selection_from_accent)))
                     .into_any_element(),
             ],
@@ -500,53 +508,53 @@ impl SettingsPage {
 
         // ---- Tło okna ----
         let backdrops: [(Backdrop, &'static str); 4] =
-            [(Backdrop::Solid, "Pełne"), (Backdrop::Mica, "Mica"), (Backdrop::MicaAlt, "Mica Alt"), (Backdrop::Blur, "Rozmyte")];
+            [(Backdrop::Solid, ek_core::tr("Pełne", "Solid")), (Backdrop::Mica, "Mica"), (Backdrop::MicaAlt, "Mica Alt"), (Backdrop::Blur, ek_core::tr("Rozmyte", "Blurred"))];
         let opts = backdrops
             .into_iter()
             .map(|(b, label)| (label, a.backdrop == b, Box::new(cx.listener(move |p, _, _, cx| p.edit_look(cx, move |a| a.backdrop = b))) as Click))
             .collect();
-        let mut bg_rows = vec![line("Materiał tła", Some("Mica wymaga Windows 11"), segmented("set-bd", opts, t), t)];
+        let mut bg_rows = vec![line(ek_core::tr("Materiał tła", "Background material"), Some(ek_core::tr("Mica wymaga Windows 11", "Mica needs Windows 11")), segmented("set-bd", opts, t), t)];
         if a.backdrop != Backdrop::Solid {
             let minus: Click = Box::new(cx.listener(|p, _, _, cx| p.edit_look(cx, |a| a.surface_opacity = settings::step_opacity(a.surface_opacity, -5))));
             let plus: Click = Box::new(cx.listener(|p, _, _, cx| p.edit_look(cx, |a| a.surface_opacity = settings::step_opacity(a.surface_opacity, 5))));
             bg_rows.push(separator(t));
             bg_rows.push(line(
-                "Krycie powierzchni",
-                Some("Mniej = więcej tła pulpitu prześwituje (40–100%)"),
+                ek_core::tr("Krycie powierzchni", "Surface opacity"),
+                Some(ek_core::tr("Mniej = więcej tła pulpitu prześwituje (40–100%)", "Less = more of the desktop shows through (40–100%)")),
                 stepper("set-opacity", format!("{}%", settings::opacity_percent(a.surface_opacity)), t, minus, plus),
                 t,
             ));
         }
-        out.push(section("app-window", "Tło okna", "Przezroczystość i materiał okna", bg_rows, t));
+        out.push(section("app-window", ek_core::tr("Tło okna", "Window background"), ek_core::tr("Przezroczystość i materiał okna", "Transparency and window material"), bg_rows, t));
 
         // ---- Styl ----
-        let content = [(ContentStyle::Card, "Lista na karcie"), (ContentStyle::Flat, "Płasko")]
+        let content = [(ContentStyle::Card, ek_core::tr("Lista na karcie", "List on a card")), (ContentStyle::Flat, ek_core::tr("Płasko", "Flat"))]
             .into_iter()
             .map(|(v, label)| (label, a.content_style == v, Box::new(cx.listener(move |p, _, _, cx| p.edit_look(cx, move |a| a.content_style = v))) as Click))
             .collect();
-        let favs = [(FavoritesStyle::Tiles, "Kafelki"), (FavoritesStyle::List, "Lista")]
+        let favs = [(FavoritesStyle::Tiles, ek_core::tr("Kafelki", "Tiles")), (FavoritesStyle::List, ek_core::tr("Lista", "List"))]
             .into_iter()
             .map(|(v, label)| (label, a.favorites_style == v, Box::new(cx.listener(move |p, _, _, cx| p.edit_look(cx, move |a| a.favorites_style = v))) as Click))
             .collect();
-        let bars = [(TitleBar::Custom, "Własny"), (TitleBar::System, "Systemowy")]
+        let bars = [(TitleBar::Custom, ek_core::tr("Własny", "Custom")), (TitleBar::System, ek_core::tr("Systemowy", "System"))]
             .into_iter()
             .map(|(v, label)| (label, a.title_bar == v, Box::new(cx.listener(move |p, _, _, cx| p.edit_look(cx, move |a| a.title_bar = v))) as Click))
             .collect();
         out.push(section(
             "layers",
-            "Styl",
-            "Układ powierzchni okna",
+            ek_core::tr("Styl", "Style"),
+            ek_core::tr("Układ powierzchni okna", "Layout of the window surfaces"),
             vec![
-                line("Lista plików", Some("Na zaokrąglonej karcie obok panelu albo płasko"), segmented("set-content", content, t), t),
+                line(ek_core::tr("Lista plików", "File list"), Some(ek_core::tr("Na zaokrąglonej karcie obok panelu albo płasko", "On a rounded card next to the sidebar, or flat")), segmented("set-content", content, t), t),
                 separator(t),
-                line("Ulubione", Some("Kolorowe kafelki albo zwykła lista"), segmented("set-favs", favs, t), t),
+                line(ek_core::tr("Ulubione", "Favorites"), Some(ek_core::tr("Kolorowe kafelki albo zwykła lista", "Colorful tiles or a plain list")), segmented("set-favs", favs, t), t),
                 separator(t),
-                line("Pasek tytułu", Some("Zmiana działa po ponownym uruchomieniu"), segmented("set-titlebar", bars, t), t),
+                line(ek_core::tr("Pasek tytułu", "Title bar"), Some(ek_core::tr("Zmiana działa po ponownym uruchomieniu", "Takes effect after a restart")), segmented("set-titlebar", bars, t), t),
                 separator(t),
                 line(
-                    "Płynne animacje",
-                    Some("Menu, okna, panele i zmiana folderu; wyłączone = wszystko od razu"),
-                    checkbox("set-anim", if s.layout.animations { "Włączone" } else { "Wyłączone" }, s.layout.animations, t)
+                    ek_core::tr("Płynne animacje", "Smooth animations"),
+                    Some(ek_core::tr("Menu, okna, panele i zmiana folderu; wyłączone = wszystko od razu", "Menus, dialogs, panes and changing folders; off = everything at once")),
+                    checkbox("set-anim", if s.layout.animations { ek_core::tr("Włączone", "On") } else { ek_core::tr("Wyłączone", "Off") }, s.layout.animations, t)
                         .on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.animations = !s.layout.animations)))
                         .into_any_element(),
                     t,

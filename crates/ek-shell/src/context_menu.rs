@@ -18,7 +18,7 @@ pub fn try_show_shell_menu(hwnd: isize, paths: &[PathBuf], screen_pos: (i32, i32
     #[cfg(not(windows))]
     {
         let _ = (hwnd, paths, screen_pos);
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
 }
 
@@ -82,13 +82,13 @@ mod win {
         let hwnd = HWND(hwnd as *mut _);
         let items = item_array(paths)?;
         let cm: IContextMenu =
-            unsafe { items.BindToHandler(None, &BHID_SFUIObject) }.map_err(|e| format!("Nie można pobrać menu Windows: {}", win_err(&e)))?;
-        let menu = Menu(unsafe { CreatePopupMenu() }.map_err(|e| format!("Nie można utworzyć menu: {}", win_err(&e)))?);
+            unsafe { items.BindToHandler(None, &BHID_SFUIObject) }.map_err(|e| ek_core::trf!("Nie można pobrać menu Windows: {}", "Cannot get the Windows menu: {}", win_err(&e)))?;
+        let menu = Menu(unsafe { CreatePopupMenu() }.map_err(|e| ek_core::trf!("Nie można utworzyć menu: {}", "Cannot create the menu: {}", win_err(&e)))?);
         unsafe { cm.QueryContextMenu(menu.0, 0, FIRST_CMD, LAST_CMD, CMF_NORMAL) }
             .ok()
-            .map_err(|e| format!("Nie można zbudować menu Windows: {}", win_err(&e)))?;
+            .map_err(|e| ek_core::trf!("Nie można zbudować menu Windows: {}", "Cannot build the Windows menu: {}", win_err(&e)))?;
 
-        let old = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, hook_proc as usize as isize) };
+        let old = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, hook_proc as *const () as usize as isize) };
         let hooked = old != 0;
         if hooked {
             HOOK.with(|h| *h.borrow_mut() = Some(Hook { old, cm2: cm.cast().ok(), cm3: cm.cast().ok() }));
@@ -114,7 +114,7 @@ mod win {
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
-        unsafe { cm.InvokeCommand(&info) }.map_err(|e| format!("Polecenie menu Windows nie powiodło się: {}", win_err(&e)))
+        unsafe { cm.InvokeCommand(&info) }.map_err(|e| ek_core::trf!("Polecenie menu Windows nie powiodło się: {}", "The Windows menu command failed: {}", win_err(&e)))
     }
 }
 

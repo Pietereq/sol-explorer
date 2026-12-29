@@ -4,12 +4,14 @@
 //! Every change goes straight into `Workspace::settings`/`themes`, is applied live with
 //! `Workspace::apply_settings`, and is written to disk 500 ms after the last change.
 mod appearance;
+mod general;
 mod integration;
 mod layout;
 mod look;
 mod shortcuts;
 mod sizes;
 
+use crate::a11y::{Accessible, toggled};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{Tokens, tokens};
 use crate::workspace::Workspace;
@@ -24,6 +26,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
+    General,
     Appearance,
     Layout,
     Shortcuts,
@@ -32,15 +35,16 @@ enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 5] = [Section::Appearance, Section::Layout, Section::Shortcuts, Section::Sizes, Section::Integration];
+    const ALL: [Section; 6] = [Section::General, Section::Appearance, Section::Layout, Section::Shortcuts, Section::Sizes, Section::Integration];
 
     fn label(self) -> &'static str {
         match self {
-            Section::Appearance => "Wygląd",
-            Section::Layout => "Układ",
-            Section::Shortcuts => "Skróty",
-            Section::Sizes => "Rozmiary folderów",
-            Section::Integration => "Integracja z Windows",
+            Section::General => ek_core::tr("Ogólne", "General"),
+            Section::Appearance => ek_core::tr("Wygląd", "Appearance"),
+            Section::Layout => ek_core::tr("Układ", "Layout"),
+            Section::Shortcuts => ek_core::tr("Skróty", "Shortcuts"),
+            Section::Sizes => ek_core::tr("Rozmiary folderów", "Folder sizes"),
+            Section::Integration => ek_core::tr("Integracja z Windows", "Windows integration"),
         }
     }
 }
@@ -85,9 +89,9 @@ impl SettingsPage {
         let color_inputs: Vec<Entity<TextInput>> =
             appearance::COLOR_FIELDS.iter().map(|_| cx.new(|cx| TextInput::new("#rrggbb", cx))).collect();
         let font_input = cx.new(|cx| TextInput::new("Segoe UI", cx));
-        let tint_input = cx.new(|cx| TextInput::new("brak (np. #00000040)", cx));
-        let new_theme_input = cx.new(|cx| TextInput::new("Nazwa nowego motywu", cx));
-        let path_input = cx.new(|cx| TextInput::new("Ścieżka folderu, np. D:\\Gry", cx));
+        let tint_input = cx.new(|cx| TextInput::new(ek_core::tr("brak (np. #00000040)", "none (e.g. #00000040)"), cx));
+        let new_theme_input = cx.new(|cx| TextInput::new(ek_core::tr("Nazwa nowego motywu", "Name of the new theme"), cx));
+        let path_input = cx.new(|cx| TextInput::new(ek_core::tr("Ścieżka folderu, np. D:\\Gry", "Folder path, e.g. D:\\Games"), cx));
         let accent_input = cx.new(|cx| TextInput::new("#rrggbb", cx));
         let mut subs = Vec::new();
         for (i, input) in color_inputs.iter().enumerate() {
@@ -239,6 +243,8 @@ impl SettingsPage {
             let active = s == self.section;
             div()
                 .id(SharedString::from(format!("set-sec-{}", s.label())))
+                .control(gpui::Role::Tab, s.label(), t)
+                .aria_selected(active)
                 .px(t.spacing)
                 .h(t.row_height)
                 .flex()
@@ -263,11 +269,11 @@ impl SettingsPage {
             .py(t.spacing)
             .border_b_1()
             .border_color(t.border)
-            .child(div().text_size(t.font_size * 1.3).mr(t.spacing * 2.).child("Ustawienia"))
+            .child(div().text_size(t.font_size * 1.3).mr(t.spacing * 2.).child(ek_core::tr("Ustawienia", "Settings")))
             .children(tabs)
             .child(div().flex_1())
             .child(
-                link("set-open-file", "Otwórz plik ustawień", t).on_click(cx.listener(|p, _, _, cx| {
+                link("set-open-file", ek_core::tr("Otwórz plik ustawień", "Open the settings file"), t).on_click(cx.listener(|p, _, _, cx| {
                     if let Some(ws) = p.ws.upgrade() {
                         ws.update(cx, |ws, cx| ws.open_settings_file(cx));
                     }
@@ -276,6 +282,7 @@ impl SettingsPage {
             .child(
                 div()
                     .id("set-close")
+                    .control(gpui::Role::Button, ek_core::tr("Zamknij ustawienia", "Close settings"), t)
                     .size(t.row_height)
                     .flex()
                     .items_center()
@@ -299,6 +306,7 @@ impl Render for SettingsPage {
             (ws.settings.clone(), ws.themes.clone(), ws.current_dir(), ws.system_dark)
         };
         let body = match self.section {
+            Section::General => self.render_general(&settings, &t, cx),
             Section::Appearance => self.render_appearance(&settings, &themes, system_dark, &t, cx),
             Section::Layout => self.render_layout(&settings, &t, cx),
             Section::Shortcuts => self.render_shortcuts(&settings, &t, cx),
@@ -338,6 +346,9 @@ impl Render for SettingsPage {
 
 fn heading(text: &str, t: &Tokens) -> AnyElement {
     div()
+        .id(SharedString::from(format!("h-{text}")))
+        .says(gpui::Role::Heading, text.to_string())
+        .aria_level(2)
         .pt(t.spacing * 1.5)
         .pb(t.sp_half())
         .text_size(t.font_size * 1.1)
@@ -348,7 +359,14 @@ fn heading(text: &str, t: &Tokens) -> AnyElement {
 }
 
 fn note(text: impl Into<SharedString>, t: &Tokens) -> AnyElement {
-    div().text_size(t.font_size * 0.9).text_color(t.text_muted).child(text.into()).into_any_element()
+    let text = text.into();
+    div()
+        .id(SharedString::from(format!("n-{text}")))
+        .says(gpui::Role::Label, text.clone())
+        .text_size(t.font_size * 0.9)
+        .text_color(t.text_muted)
+        .child(text)
+        .into_any_element()
 }
 
 /// A labelled row: label on the left (fixed width), controls on the right.
@@ -362,8 +380,10 @@ fn row(label: impl Into<SharedString>, t: &Tokens) -> gpui::Div {
 }
 
 fn button(id: impl Into<SharedString>, label: impl Into<SharedString>, t: &Tokens) -> gpui::Stateful<gpui::Div> {
+    let label = label.into();
     div()
         .id(id.into())
+        .control(gpui::Role::Button, label.clone(), t)
         .flex_none()
         .px(t.spacing)
         .h(t.row_height)
@@ -376,12 +396,12 @@ fn button(id: impl Into<SharedString>, label: impl Into<SharedString>, t: &Token
         .bg(t.bg_elevated)
         .cursor_pointer()
         .hover(|h| h.bg(t.hover))
-        .child(label.into())
+        .child(label)
 }
 
 /// A button shown as selected (one of a group, e.g. density).
 fn choice(id: impl Into<SharedString>, label: impl Into<SharedString>, selected: bool, t: &Tokens) -> gpui::Stateful<gpui::Div> {
-    let b = button(id, label, t);
+    let b = button(id, label, t).role(gpui::Role::RadioButton).aria_toggled(toggled(selected));
     if selected { b.bg(t.accent).text_color(t.accent_text).border_color(t.accent) } else { b }
 }
 
@@ -392,6 +412,7 @@ fn disabled(b: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
 fn link(id: &'static str, label: &'static str, t: &Tokens) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .control(gpui::Role::Button, label, t)
         .px(t.sp_half())
         .text_color(t.accent)
         .cursor_pointer()
@@ -401,8 +422,11 @@ fn link(id: &'static str, label: &'static str, t: &Tokens) -> gpui::Stateful<gpu
 
 /// Checkbox-like toggle with a label.
 fn checkbox(id: impl Into<SharedString>, label: impl Into<SharedString>, on: bool, t: &Tokens) -> gpui::Stateful<gpui::Div> {
+    let label = label.into();
     div()
         .id(id.into())
+        .control(gpui::Role::CheckBox, label.clone(), t)
+        .aria_toggled(toggled(on))
         .flex()
         .items_center()
         .gap(t.spacing)
@@ -422,7 +446,7 @@ fn checkbox(id: impl Into<SharedString>, label: impl Into<SharedString>, on: boo
                 .text_size(t.font_size * 0.85)
                 .child(if on { "✓" } else { "" }),
         )
-        .child(label.into())
+        .child(label)
 }
 
 /// A text input in a bordered box; red border when `error`.
@@ -447,13 +471,14 @@ type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// `−  value  +` control.
 fn stepper(id: &str, value: String, t: &Tokens, minus: Click, plus: Click) -> AnyElement {
+    let more = ek_core::trf!("Zwiększ, teraz {value}", "Increase, now {value}");
     div()
         .flex()
         .items_center()
         .gap(t.sp_half())
-        .child(button(format!("{id}-minus"), "−", t).w(t.row_height).on_click(minus))
+        .child(button(format!("{id}-minus"), "−", t).aria_label(ek_core::trf!("Zmniejsz, teraz {value}", "Decrease, now {value}")).w(t.row_height).on_click(minus))
         .child(div().w(px(70.)).flex().justify_center().child(value))
-        .child(button(format!("{id}-plus"), "+", t).w(t.row_height).on_click(plus))
+        .child(button(format!("{id}-plus"), "+", t).aria_label(more).w(t.row_height).on_click(plus))
         .into_any_element()
 }
 
@@ -510,7 +535,7 @@ impl Workspace {
         for name in std::mem::take(&mut self.dirty_themes) {
             if let Some(t) = self.themes.iter().find(|t| t.name == name) {
                 if let Err(e) = settings::save_theme(&self.settings_dir, t) {
-                    self.warnings.push(format!("Nie udało się zapisać motywu \"{name}\": {e}"));
+                    self.warnings.push(ek_core::trf!("Nie udało się zapisać motywu \"{name}\": {e}", "Could not save the theme \"{name}\": {e}"));
                 }
             }
         }

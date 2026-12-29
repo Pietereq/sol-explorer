@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Eksplorator — lekki, szybki eksplorator plików.
 
+mod a11y;
 mod actions;
 mod anim;
 mod assets;
@@ -31,6 +32,8 @@ mod sidebar;
 mod text_input;
 mod theme;
 mod views;
+#[cfg(test)]
+mod window_tests;
 mod workspace;
 
 use ek_core::settings::TitleBar;
@@ -87,7 +90,7 @@ pub fn apply_win_e(on: bool, cx: &mut App) {
     if let Err(e) = ek_shell::win_e_hook::start(move || {
         let _ = tx.unbounded_send(cli::StartTarget::Default);
     }) {
-        eprintln!("Eksplorator: {e}");
+        ek_core::log::write(&format!("Win+E: {e}"));
     }
 }
 
@@ -114,6 +117,7 @@ fn main() {
         Claim::Primary(l) => Some(l),
         Claim::Standalone(_) => None,
     };
+    ek_core::log::init(&platform::settings_dir());
     let background = is_background(&req);
     // With Win+E taken over, Eksplorator stays running after its last window closes:
     // newer Windows only lets a running program catch the key (see `win_e_hook`).
@@ -146,7 +150,7 @@ fn main() {
                 if let Err(e) = ek_shell::dialog_bridge::start(move |t| {
                     let _ = tx.unbounded_send(cli::StartTarget::Pick { hwnd: t.hwnd, title: t.title });
                 }) {
-                    eprintln!("Sol Explorer: {e}");
+                    ek_core::log::write(&format!("Ctrl+Alt+O: {e}"));
                 }
             }
             if resident {
@@ -158,7 +162,7 @@ fn main() {
                     Some(task) => match task.await {
                         Ok(h) => Some(h),
                         Err(e) => {
-                            eprintln!("Eksplorator: nie można otworzyć okna: {e:#}");
+                            ek_core::log::write(&format!("window: {e:#}"));
                             None
                         }
                     },
@@ -189,7 +193,7 @@ fn main() {
                             });
                             handle = Some(h);
                         }
-                        Err(e) => eprintln!("Eksplorator: nie można otworzyć okna: {e:#}"),
+                        Err(e) => ek_core::log::write(&format!("window: {e:#}")),
                     }
                 }
             })

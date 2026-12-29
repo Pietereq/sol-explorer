@@ -1,4 +1,5 @@
 //! The virtualized file list with configurable columns.
+use crate::a11y::Accessible;
 use crate::theme::{Tokens, tokens};
 use crate::workspace::{ContextMenu, Workspace};
 use ek_core::settings::ColumnKind;
@@ -14,7 +15,7 @@ const CHECK_W: f32 = 24.0;
 
 pub(crate) fn modified_text(e: &Entry) -> String {
     match e.modified {
-        Some(t) => chrono::DateTime::<chrono::Local>::from(t).format("%d.%m.%Y %H:%M").to_string(),
+        Some(t) => chrono::DateTime::<chrono::Local>::from(t).format(ek_core::date_format()).to_string(),
         None => String::new(),
     }
 }
@@ -34,10 +35,10 @@ fn sort_key(k: ColumnKind) -> SortKey {
 
 fn column_title(k: ColumnKind) -> &'static str {
     match k {
-        ColumnKind::Name => "Nazwa",
-        ColumnKind::Size => "Rozmiar",
-        ColumnKind::Modified => "Data modyfikacji",
-        ColumnKind::Kind => "Typ",
+        ColumnKind::Name => ek_core::tr("Nazwa", "Name"),
+        ColumnKind::Size => ek_core::tr("Rozmiar", "Size"),
+        ColumnKind::Modified => ek_core::tr("Data modyfikacji", "Date modified"),
+        ColumnKind::Kind => ek_core::tr("Typ", "Type"),
     }
 }
 
@@ -66,6 +67,7 @@ impl Workspace {
                 let arrow = if active { if sort.ascending { " ▲" } else { " ▼" } } else { "" };
                 let cell = div()
                     .id(SharedString::from(format!("col-{k:?}")))
+                    .says(gpui::Role::ColumnHeader, column_title(k))
                     .flex()
                     .items_center()
                     .h_full()
@@ -77,7 +79,7 @@ impl Workspace {
                     .hover(|s| s.text_color(t.text).bg(t.hover))
                     .when(active, |d| d.text_color(t.text))
                     .when(k == ColumnKind::Size, |d| d.justify_end())
-                    .child(format!("{}{arrow}", if k == ColumnKind::Kind && in_results { "Lokalizacja" } else { column_title(k) }))
+                    .child(format!("{}{arrow}", if k == ColumnKind::Kind && in_results { ek_core::tr("Lokalizacja", "Location") } else { column_title(k) }))
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         let tab = ws.tabs.active_tab_mut();
                         if tab.sort.key == sort_key(k) {
@@ -200,6 +202,13 @@ impl Workspace {
         let path = entry.path.clone();
         let open_path = path.clone();
         let drag_path = path.clone();
+        let sel = &self.tabs.active_tab().selection;
+        let (selected, current) = (sel.contains(&entry.path), sel.paths().last() == Some(&entry.path));
+        let el = el
+            .says(gpui::Role::ListBoxOption, self.spoken(entry))
+            .aria_selected(selected)
+            // The keyboard focus stays on the list; this is the item it stands on.
+            .when(current, |d| d.aria_active_descendant());
         let drop_target = entry.is_dir().then(|| entry.path.to_path_buf());
         el.when_some(drop_target, |d, target| {
                 d.drag_over::<ExternalPaths>({
@@ -264,6 +273,19 @@ impl Workspace {
             )
     }
 
+    /// An item as read out loud: name, kind, size, date.
+    fn spoken(&self, e: &Entry) -> String {
+        let mut parts = vec![e.name.to_string(), kind_text(e)];
+        if !e.is_dir() {
+            parts.push(format_size(e.size));
+        } else if let SizeState::Done(n) = self.sizes.state(&e.path) {
+            parts.push(format_size(n));
+        }
+        parts.push(modified_text(e));
+        parts.retain(|p| !p.is_empty());
+        parts.join(", ")
+    }
+
     pub fn render_file_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         // Something else was copied (here or in another program): cut items look normal again.
@@ -288,7 +310,7 @@ impl Workspace {
                 .items_center()
                 .justify_center()
                 .text_color(t.text_muted)
-                .child(format!("Nie można otworzyć folderu: {err}"))
+                .child(ek_core::trf!("Nie można otworzyć folderu: {err}", "Cannot open the folder: {err}"))
                 .into_any_element()
         } else if empty {
             div()
@@ -297,7 +319,7 @@ impl Workspace {
                 .items_center()
                 .justify_center()
                 .text_color(t.text_muted)
-                .child(if self.tabs.active_tab().filter.is_empty() { "Ten folder jest pusty" } else { "Brak wyników" })
+                .child(if self.tabs.active_tab().filter.is_empty() { ek_core::tr("Ten folder jest pusty", "This folder is empty") } else { ek_core::tr("Brak wyników", "No results") })
                 .into_any_element()
         } else if level != ViewLevel::Details {
             self.render_wrapped(level, &t, window, cx)
@@ -356,6 +378,7 @@ impl Workspace {
         };
         div()
             .id("file-list")
+            .says(gpui::Role::ListBox, format!("{}, {count} {}", crate::platform::display_name(&self.current_dir()), crate::workspace::elements(count)))
             .key_context(crate::actions::LIST_CONTEXT)
             .track_focus(&self.list_focus)
             .flex()
@@ -397,7 +420,7 @@ impl Workspace {
             .child(self.render_marquee_layer(&t, cx))
             .child(self.render_zoom_layer(cx))
             .when(loading && count == 0, |d| {
-                let msg = self.active_view().and_then(|v| v.status.clone()).unwrap_or_else(|| "Wczytywanie…".into());
+                let msg = self.active_view().and_then(|v| v.status.clone()).unwrap_or_else(|| ek_core::tr("Wczytywanie…", "Loading…").into());
                 d.child(div().absolute().top(px(60.)).w_full().flex().justify_center().text_color(t.text_muted).child(msg))
             })
             .font_weight(FontWeight::NORMAL)

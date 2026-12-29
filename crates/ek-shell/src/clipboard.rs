@@ -118,7 +118,7 @@ pub fn clipboard_set_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = (paths, cut);
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
 }
 
@@ -195,7 +195,7 @@ mod win {
             }
             std::thread::sleep(std::time::Duration::from_millis(15));
         }
-        Err(format!("Schowek jest zajęty przez inny program{}", last.map(|e| format!(": {}", win_err(&e))).unwrap_or_default()))
+        Err(ek_core::trf!("Schowek jest zajęty przez inny program{}", "The clipboard is in use by another program{}", last.map(|e| format!(": {}", win_err(&e))).unwrap_or_default()))
     }
 
     fn preferred_effect_format() -> u32 {
@@ -206,11 +206,11 @@ mod win {
     /// clipboard on a successful `SetClipboardData`).
     fn global_from(bytes: &[u8]) -> Result<HGLOBAL, String> {
         unsafe {
-            let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(|e| format!("Brak pamięci dla schowka: {}", win_err(&e)))?;
+            let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(|e| ek_core::trf!("Brak pamięci dla schowka: {}", "Not enough memory for the clipboard: {}", win_err(&e)))?;
             let p = GlobalLock(h) as *mut u8;
             if p.is_null() {
                 let _ = GlobalFree(Some(h));
-                return Err("Nie można zablokować pamięci schowka".into());
+                return Err(ek_core::tr("Nie można zablokować pamięci schowka", "Cannot lock the clipboard memory").into());
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
             // Returns FALSE (with NO_ERROR) once unlocked: not an error.
@@ -227,7 +227,7 @@ mod win {
                 unsafe {
                     let _ = GlobalFree(Some(h));
                 }
-                Err(format!("Nie można zapisać do schowka: {}", win_err(&e)))
+                Err(ek_core::trf!("Nie można zapisać do schowka: {}", "Cannot write to the clipboard: {}", win_err(&e)))
             }
         }
     }
@@ -250,12 +250,12 @@ mod win {
 
     pub(super) fn set_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
         if paths.is_empty() {
-            return Err("Nie zaznaczono żadnych elementów".into());
+            return Err(ek_core::tr("Nie zaznaczono żadnych elementów", "No items are selected").into());
         }
         let wides: Vec<Vec<u16>> = paths.iter().map(|p| wide_shell(p).into_iter().take_while(|&u| u != 0).collect()).collect();
         let drop = build_dropfiles(&wides);
         let _guard = open()?;
-        unsafe { EmptyClipboard() }.map_err(|e| format!("Nie można wyczyścić schowka: {}", win_err(&e)))?;
+        unsafe { EmptyClipboard() }.map_err(|e| ek_core::trf!("Nie można wyczyścić schowka: {}", "Cannot clear the clipboard: {}", win_err(&e)))?;
         put(CF_HDROP.0 as u32, &drop)?;
         let fmt = preferred_effect_format();
         if fmt != 0 {

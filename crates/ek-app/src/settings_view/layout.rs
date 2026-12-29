@@ -60,19 +60,19 @@ pub fn move_column(cols: &mut [Column], kind: ColumnKind, up: bool) -> bool {
 
 fn section_label(s: SidebarSection) -> &'static str {
     match s {
-        SidebarSection::Tabs => "Karty",
-        SidebarSection::Favorites => "Ulubione",
-        SidebarSection::Drives => "Dyski",
-        SidebarSection::Recent => "Ostatnie",
+        SidebarSection::Tabs => ek_core::tr("Karty", "Tabs"),
+        SidebarSection::Favorites => ek_core::tr("Ulubione", "Favorites"),
+        SidebarSection::Drives => ek_core::tr("Dyski", "Drives"),
+        SidebarSection::Recent => ek_core::tr("Ostatnie", "Recent"),
     }
 }
 
 fn column_label(c: ColumnKind) -> &'static str {
     match c {
-        ColumnKind::Name => "Nazwa",
-        ColumnKind::Size => "Rozmiar",
-        ColumnKind::Modified => "Data modyfikacji",
-        ColumnKind::Kind => "Typ",
+        ColumnKind::Name => ek_core::tr("Nazwa", "Name"),
+        ColumnKind::Size => ek_core::tr("Rozmiar", "Size"),
+        ColumnKind::Modified => ek_core::tr("Data modyfikacji", "Date modified"),
+        ColumnKind::Kind => ek_core::tr("Typ", "Type"),
     }
 }
 
@@ -97,7 +97,10 @@ impl SettingsPage {
             cb.on_click(cx.listener(move |p, _: &ClickEvent, _: &mut Window, cx| toggle(p, cx)))
         };
         let arrow = |suffix: &str, glyph: &'static str, enabled: bool, act: Act, cx: &mut Context<Self>| {
-            let b = button(SharedString::from(format!("{}-{suffix}", it.id)), glyph, t).w(t.row_height);
+            let b = button(SharedString::from(format!("{}-{suffix}", it.id)), glyph, t).w(t.row_height).aria_label(match suffix {
+                "up" => ek_core::trf!("Przesuń w górę: {}", "Move up: {}", it.label),
+                _ => ek_core::trf!("Przesuń w dół: {}", "Move down: {}", it.label),
+            });
             if enabled {
                 b.on_click(cx.listener(move |p, _: &ClickEvent, _: &mut Window, cx| act(p, cx)))
             } else {
@@ -114,7 +117,7 @@ impl SettingsPage {
             .child(div().w(gpui::px(260.)).child(cb))
             .child(up_btn)
             .child(down_btn)
-            .when(it.locked, |d| d.child(note("zawsze pierwsza", t)))
+            .when(it.locked, |d| d.child(note(ek_core::tr("zawsze pierwsza", "always first"), t)))
             .into_any_element()
     }
 
@@ -122,16 +125,16 @@ impl SettingsPage {
         let l = &s.layout;
         let mut out: Vec<AnyElement> = Vec::new();
 
-        out.push(heading("Panel boczny", t));
+        out.push(heading(ek_core::tr("Panel boczny", "Sidebar"), t));
         out.push(
-            checkbox("set-sidebar-visible", "Pokaż panel boczny", l.sidebar_visible, t)
+            checkbox("set-sidebar-visible", ek_core::tr("Pokaż panel boczny", "Show the sidebar"), l.sidebar_visible, t)
                 .on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.sidebar_visible = !s.layout.sidebar_visible)))
                 .into_any_element(),
         );
         out.push(
-            row("Strona", t)
-                .child(choice("set-side-left", "Lewa", l.sidebar_side == Side::Left, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.sidebar_side = Side::Left))))
-                .child(choice("set-side-right", "Prawa", l.sidebar_side == Side::Right, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.sidebar_side = Side::Right))))
+            row(ek_core::tr("Strona", "Side"), t)
+                .child(choice("set-side-left", ek_core::tr("Lewa", "Left"), l.sidebar_side == Side::Left, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.sidebar_side = Side::Left))))
+                .child(choice("set-side-right", ek_core::tr("Prawa", "Right"), l.sidebar_side == Side::Right, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.sidebar_side = Side::Right))))
                 .into_any_element(),
         );
         let width = |d: f32| {
@@ -139,24 +142,24 @@ impl SettingsPage {
                 p.edit(cx, |s| s.layout.sidebar_width = super::appearance::step(s.layout.sidebar_width, d, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH))
             })) as super::Click
         };
-        out.push(row("Szerokość", t).child(stepper("set-sidebar-width", format!("{:.0} px", l.sidebar_width), t, width(-20.), width(20.))).into_any_element());
+        out.push(row(ek_core::tr("Szerokość", "Width"), t).child(stepper("set-sidebar-width", format!("{:.0} px", l.sidebar_width), t, width(-20.), width(20.))).into_any_element());
 
         out.push(
-            row("Karty", t)
-                .child(choice("set-tabs-bottom", "Przypięte na dole", l.tabs_position == TabsPosition::Bottom, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.tabs_position = TabsPosition::Bottom))))
-                .child(choice("set-tabs-list", "Jako sekcja", l.tabs_position == TabsPosition::InList, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.tabs_position = TabsPosition::InList))))
+            row(ek_core::tr("Karty", "Tabs"), t)
+                .child(choice("set-tabs-bottom", ek_core::tr("Przypięte na dole", "Pinned at the bottom"), l.tabs_position == TabsPosition::Bottom, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.tabs_position = TabsPosition::Bottom))))
+                .child(choice("set-tabs-list", ek_core::tr("Jako sekcja", "As a section"), l.tabs_position == TabsPosition::InList, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.tabs_position = TabsPosition::InList))))
                 .into_any_element(),
         );
-        out.push(note("Sekcje (np. „Ostatnie”) wyłączysz i ułożysz poniżej.", t));
+        out.push(note(ek_core::tr("Sekcje (np. „Ostatnie”) wyłączysz i ułożysz poniżej.", "Turn sections (e.g. “Recent”) off and reorder them below."), t));
 
         out.push(
-            checkbox("set-folder-tree", "Drzewo folderów pod dyskami", l.folder_tree, t)
+            checkbox("set-folder-tree", ek_core::tr("Drzewo folderów pod dyskami", "Folder tree under the drives"), l.folder_tree, t)
                 .on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.folder_tree = !s.layout.folder_tree)))
                 .into_any_element(),
         );
-        out.push(note("Drzewo samo rozwija się do otwartego folderu i zwija, gdy z niego wyjdziesz. Gałęzie rozwinięte strzałką zostają otwarte.", t));
+        out.push(note(ek_core::tr("Drzewo samo rozwija się do otwartego folderu i zwija, gdy z niego wyjdziesz. Gałęzie rozwinięte strzałką zostają otwarte.", "The tree expands to the open folder by itself and collapses when you leave it. Branches you expand with the arrow stay open."), t));
 
-        out.push(heading("Sekcje panelu bocznego", t));
+        out.push(heading(ek_core::tr("Sekcje panelu bocznego", "Sidebar sections"), t));
         let secs = rows(&l.sidebar_sections, &SidebarSection::ALL);
         let n_shown = l.sidebar_sections.len();
         for (i, (sec, shown)) in secs.into_iter().enumerate() {
@@ -171,15 +174,15 @@ impl SettingsPage {
             ));
         }
 
-        out.push(heading("Pasek narzędzi", t));
+        out.push(heading(ek_core::tr("Pasek narzędzi", "Toolbar"), t));
         out.push(
-            row("Styl", t)
-                .child(choice("set-tbstyle-icons", "Ikony", l.toolbar_style == ToolbarStyle::Icons, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.toolbar_style = ToolbarStyle::Icons))))
-                .child(choice("set-tbstyle-cmd", "Pasek poleceń (jak w Windows)", l.toolbar_style == ToolbarStyle::CommandBar, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.toolbar_style = ToolbarStyle::CommandBar))))
+            row(ek_core::tr("Styl", "Style"), t)
+                .child(choice("set-tbstyle-icons", ek_core::tr("Ikony", "Icons"), l.toolbar_style == ToolbarStyle::Icons, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.toolbar_style = ToolbarStyle::Icons))))
+                .child(choice("set-tbstyle-cmd", ek_core::tr("Pasek poleceń (jak w Windows)", "Command bar (like Windows)"), l.toolbar_style == ToolbarStyle::CommandBar, t).on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.toolbar_style = ToolbarStyle::CommandBar))))
                 .into_any_element(),
         );
 
-        out.push(heading("Przyciski paska narzędzi", t));
+        out.push(heading(ek_core::tr("Przyciski paska narzędzi", "Toolbar buttons"), t));
         let btns = rows(&l.toolbar, &ToolbarButton::ALL);
         let n_shown = l.toolbar.len();
         for (i, (b, shown)) in btns.into_iter().enumerate() {
@@ -195,10 +198,10 @@ impl SettingsPage {
             ));
         }
         if !l.toolbar.contains(&ToolbarButton::Settings) {
-            out.push(note("Ustawienia otworzysz też przyciskiem na dole panelu bocznego lub skrótem (domyślnie Ctrl+,).", t));
+            out.push(note(ek_core::tr("Ustawienia otworzysz też przyciskiem na dole panelu bocznego lub skrótem (domyślnie Ctrl+,).", "You can also open settings with the button at the bottom of the sidebar or with a shortcut (Ctrl+, by default)."), t));
         }
 
-        out.push(heading("Kolumny listy", t));
+        out.push(heading(ek_core::tr("Kolumny listy", "List columns"), t));
         let shown_kinds: Vec<ColumnKind> = l.columns.iter().map(|c| c.kind).collect();
         let n_shown = shown_kinds.len();
         for (i, (k, shown)) in rows(&shown_kinds, &ColumnKind::ALL).into_iter().enumerate() {
@@ -214,17 +217,17 @@ impl SettingsPage {
             ));
         }
 
-        out.push(heading("Zaznaczanie", t));
+        out.push(heading(ek_core::tr("Zaznaczanie", "Selecting"), t));
         out.push(
-            checkbox("set-item-checkboxes", "Pola wyboru przy plikach", l.item_checkboxes, t)
+            checkbox("set-item-checkboxes", ek_core::tr("Pola wyboru przy plikach", "Check boxes next to files"), l.item_checkboxes, t)
                 .on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.item_checkboxes = !s.layout.item_checkboxes)))
                 .into_any_element(),
         );
-        out.push(note("Kliknięcie pola zaznacza lub odznacza plik bez trzymania Ctrl. Pole w nagłówku zaznacza wszystko. Przeciągnięcie myszą od pustego miejsca zaznacza prostokątem (z Ctrl dokłada lub odejmuje).", t));
+        out.push(note(ek_core::tr("Kliknięcie pola zaznacza lub odznacza plik bez trzymania Ctrl. Pole w nagłówku zaznacza wszystko. Przeciągnięcie myszą od pustego miejsca zaznacza prostokątem (z Ctrl dokłada lub odejmuje).", "Clicking a box selects or deselects a file without holding Ctrl. The box in the header selects everything. Dragging from an empty spot selects with a rectangle (hold Ctrl to add or remove)."), t));
 
-        out.push(heading("Pasek stanu", t));
+        out.push(heading(ek_core::tr("Pasek stanu", "Status bar"), t));
         out.push(
-            checkbox("set-status-bar", "Pokaż pasek stanu", l.status_bar, t)
+            checkbox("set-status-bar", ek_core::tr("Pokaż pasek stanu", "Show the status bar"), l.status_bar, t)
                 .on_click(cx.listener(|p, _, _, cx| p.edit(cx, |s| s.layout.status_bar = !s.layout.status_bar)))
                 .into_any_element(),
         );

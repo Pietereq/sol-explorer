@@ -66,7 +66,7 @@ pub fn close_program(pid: u32) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = pid;
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
 }
 
@@ -79,7 +79,7 @@ pub fn kill_program(pid: u32) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = pid;
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
 }
 
@@ -159,7 +159,7 @@ mod imp {
         let mut find = Find { pid, windows: Vec::new() };
         let _ = unsafe { EnumWindows(Some(collect), LPARAM(&mut find as *mut Find as isize)) };
         if find.windows.is_empty() {
-            return Err("Ten program nie ma okna do zamknięcia — użyj „Zakończ siłą”.".into());
+            return Err(ek_core::tr("Ten program nie ma okna do zamknięcia — użyj „Zakończ siłą”.", "This program has no window to close: use “End process”.").into());
         }
         for w in find.windows {
             let _ = unsafe { PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0)) };
@@ -169,8 +169,8 @@ mod imp {
 
     pub fn kill_program(pid: u32) -> Result<(), String> {
         unsafe {
-            let h = OpenProcess(PROCESS_TERMINATE, false, pid).map_err(|e| format!("Nie można zakończyć programu: {}", e.message()))?;
-            let r = TerminateProcess(h, 1).map_err(|e| format!("Nie można zakończyć programu: {}", e.message()));
+            let h = OpenProcess(PROCESS_TERMINATE, false, pid).map_err(|e| ek_core::trf!("Nie można zakończyć programu: {}", "Cannot end the program: {}", e.message()))?;
+            let r = TerminateProcess(h, 1).map_err(|e| ek_core::trf!("Nie można zakończyć programu: {}", "Cannot end the program: {}", e.message()));
             let _ = CloseHandle(h);
             r
         }

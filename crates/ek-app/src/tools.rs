@@ -10,7 +10,6 @@ use ek_core::organize;
 use ek_core::session::Session;
 use ek_core::undo;
 use ek_core::virt::Virtual;
-use ek_core::{FileOpBackend, Op, OpKind};
 use gpui::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, px};
 use std::path::{Path, PathBuf};
 
@@ -89,18 +88,28 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Like [`Workspace::warn`], for good news (drawn in the accent colour).
+    pub fn info(&mut self, text: String, cx: &mut Context<Self>) {
+        self.good_news = Some(text.clone());
+        self.warn(text, cx);
+    }
+
     // ---------- undo ----------
 
-    pub fn undo_last(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Ctrl+Z, or Ctrl+Y with `redo`: does again what Ctrl+Z took back.
+    pub fn undo_or_redo(&mut self, redo: bool, window: &Window, cx: &mut Context<Self>) {
         // Ctrl+Z while typing in a box must not touch files.
         if !(self.list_focus.is_focused(window) || self.focus.is_focused(window)) || self.conflict.is_some() || self.confirm.is_some() {
             return;
         }
-        if self.undoing || self.job_list.iter().any(|j| j.finished_at.is_none()) {
-            return self.warn("Poczekaj, aż trwająca operacja się skończy, i wtedy cofnij.", cx);
+        if self.busy() {
+            return self.warn(ek_core::tr("Poczekaj, aż trwająca operacja się skończy.", "Wait until the running operation finishes."), cx);
         }
-        let Some(entry) = self.undo.pop() else {
-            return self.warn("Nie ma czego cofać.", cx);
+        let Some(entry) = self.undo.pop(redo) else {
+            return self.warn(
+                if redo { ek_core::tr("Nie ma czego ponowić.", "Nothing to redo.") } else { ek_core::tr("Nie ma czego cofać.", "Nothing to undo.") },
+                cx,
+            );
         };
         self.undoing = true;
         let mut dirs: Vec<PathBuf> = entry
@@ -108,7 +117,7 @@ impl Workspace {
             .iter()
             .flat_map(|s| match s {
                 undo::Step::Move { now, before } => vec![now.clone(), before.clone()],
-                undo::Step::Recycle(p) | undo::Step::RemoveIfEmpty(p) => vec![p.clone()],
+                undo::Step::Recycle(p) | undo::Step::RemoveIfEmpty(p) | undo::Step::CreateDir(p) => vec![p.clone()],
             })
             .filter_map(|p| p.parent().map(Path::to_path_buf))
             .collect();
@@ -116,17 +125,14 @@ impl Workspace {
         dirs.dedup();
         let label = entry.label.clone();
         let task = cx.background_spawn(async move {
-            undo::run(&entry.steps, &mut |paths| {
-                let op = Op { kind: OpKind::Recycle, sources: paths, dest: None };
-                let r = ek_shell::ShellBackend.run(&op, &Default::default(), &mut |_, _| {});
-                ek_core::jobs::take_results();
-                r
-            })
+            let out = undo::run(&entry.steps, &mut |paths| ek_shell::recycle(paths, &Default::default()));
+            (entry, out)
         });
         self._bg.push(cx.spawn(async move |this, cx| {
-            let (moved, errors) = task.await;
+            let (entry, undo::Outcome { moved, errors, inverse }) = task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.undoing = false;
+                ws.undo.done(redo, entry, inverse);
                 if !ws.labels.is_empty() && !moved.is_empty() {
                     for (from, to) in &moved {
                         ws.labels.moved(from, to);
@@ -138,7 +144,7 @@ impl Workspace {
                     ws.reload_dir(d, cx);
                 }
                 if errors.is_empty() {
-                    ws.warn(format!("Cofnięto: {label}"), cx);
+                    ws.info(if redo { ek_core::trf!("Ponowiono: {label}", "Redone: {label}") } else { ek_core::trf!("Cofnięto: {label}", "Undone: {label}") }, cx);
                 } else {
                     for e in errors {
                         ws.warn(e, cx);
@@ -198,9 +204,9 @@ impl Workspace {
             [one] => name_of(one),
             _ => name_of(&dir).trim_end_matches([':', '\\']).to_string(),
         };
-        let stem = if stem.is_empty() { "Archiwum".to_string() } else { stem };
+        let stem = if stem.is_empty() { ek_core::tr("Archiwum", "Archive").to_string() } else { stem };
         let target = dir.join(ek_core::unique_name(&dir, &format!("{stem}.zip")));
-        let label = format!("Pakowanie do „{}”", name_of(&target));
+        let label = ek_core::trf!("Pakowanie do „{}”", "Compressing to “{}”", name_of(&target));
         let mut run = ExtractRun::new(target.clone(), Vec::new(), target, Then::Nothing);
         run.pack = paths;
         self.run_archive_job(run, label, cx);
@@ -261,20 +267,20 @@ impl Workspace {
     pub fn render_password(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let what = self.password_ask.as_ref()?;
         let t = tokens(cx).clone();
-        let head = if what.had_one() { "Złe hasło. Spróbuj jeszcze raz" } else { "Podaj hasło" };
+        let head = if what.had_one() { ek_core::tr("Złe hasło. Spróbuj jeszcze raz", "Wrong password. Try again") } else { ek_core::tr("Podaj hasło", "Enter the password") };
         let body = div()
             .flex()
             .flex_col()
             .gap(t.spacing)
             .child(title(head, &t))
-            .child(div().text_color(t.text_muted).child(format!("Archiwum „{}” jest chronione hasłem.", name_of(what.file()))))
+            .child(div().text_color(t.text_muted).child(ek_core::trf!("Archiwum „{}” jest chronione hasłem.", "The archive “{}” is protected with a password.", name_of(what.file()))))
             .child(div().p(t.sp_half()).rounded(t.radius).border_1().border_color(t.accent).child(self.password_input.clone()))
             .child(
                 actions()
-                    .child(button("pw-cancel", "Anuluj", Btn::Plain, &t).on_click(cx.listener(|ws, _, w, cx| ws.close_password(w, cx))))
-                    .child(button("pw-ok", "Wypakuj", Btn::Primary, &t).on_click(cx.listener(|ws, _, w, cx| ws.submit_password(w, cx)))),
+                    .child(button("pw-cancel", ek_core::tr("Anuluj", "Cancel"), Btn::Plain, &t).on_click(cx.listener(|ws, _, w, cx| ws.close_password(w, cx))))
+                    .child(button("pw-ok", ek_core::tr("Wypakuj", "Extract"), Btn::Primary, &t).on_click(cx.listener(|ws, _, w, cx| ws.submit_password(w, cx)))),
             );
-        Some(modal("password", 1, px(420.), &t, body))
+        Some(modal("password", 1, px(420.), &t, ek_core::trf!("{head}. Archiwum „{}” jest chronione hasłem.", "{head}. The archive “{}” is protected with a password.", name_of(what.file())), body))
     }
 
     // ---------- tidy folder ----------
@@ -287,7 +293,7 @@ impl Workspace {
         let entries = self.active_view().map(|v| v.all.clone()).unwrap_or_default();
         let plan = organize::plan(&entries);
         if plan.is_empty() {
-            return self.warn("Nie ma czego sprzątać: brak luźnych plików znanych typów.", cx);
+            return self.warn(ek_core::tr("Nie ma czego sprzątać: brak luźnych plików znanych typów.", "Nothing to tidy up: no loose files of known types."), cx);
         }
         self.tidy = Some(Tidy { dir, plan });
         cx.notify();
@@ -315,7 +321,7 @@ impl Workspace {
                     .collect();
                 let group = ws.new_group();
                 let n = done.len();
-                ws.undo.push(group, &format!("Porządkowanie: {n} {}", elements(n)), steps);
+                ws.undo.push(group, &ek_core::trf!("Porządkowanie: {n} {}", "Tidying up: {n} {}", elements(n)), steps);
                 if !ws.labels.is_empty() {
                     for (from, to) in &done {
                         ws.labels.moved(from, to);
@@ -344,8 +350,8 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(t.spacing)
-            .child(title(format!("Posprzątać „{}”?", name_of(&tidy.dir)), &t))
-            .child(div().text_color(t.text_muted).child("Luźne pliki trafią do podfolderów według typu. Nic nie zostanie nadpisane, a Ctrl+Z cofa całość."))
+            .child(title(ek_core::trf!("Posprzątać „{}”?", "Tidy up “{}”?", name_of(&tidy.dir)), &t))
+            .child(div().text_color(t.text_muted).child(ek_core::tr("Luźne pliki trafią do podfolderów według typu. Nic nie zostanie nadpisane, a Ctrl+Z cofa całość.", "Loose files go into subfolders by type. Nothing is overwritten, and Ctrl+Z undoes it all.")))
             .children(counts.into_iter().map(|(folder, n)| {
                 div()
                     .flex()
@@ -355,17 +361,17 @@ impl Workspace {
                     .rounded(t.radius)
                     .bg(t.hover)
                     .child(format!("{folder}\\"))
-                    .child(format!("{n} {}", match (n, n % 10, n % 100) { (1, ..) => "plik", (_, 2..=4, 12..=14) => "plików", (_, 2..=4, _) => "pliki", _ => "plików" }))
+                    .child(format!("{n} {}", match (n, n % 10, n % 100) { (1, ..) => ek_core::tr("plik", "file"), (_, 2..=4, 12..=14) => ek_core::tr("plików", "files"), (_, 2..=4, _) => ek_core::tr("pliki", "files"), _ => ek_core::tr("plików", "files") }))
             }))
             .child(
                 actions()
-                    .child(button("tidy-cancel", "Anuluj", Btn::Plain, &t).on_click(cx.listener(|ws, _, _, cx| {
+                    .child(button("tidy-cancel", ek_core::tr("Anuluj", "Cancel"), Btn::Plain, &t).on_click(cx.listener(|ws, _, _, cx| {
                         ws.tidy = None;
                         cx.notify()
                     })))
-                    .child(button("tidy-ok", format!("Przenieś {total}"), Btn::Primary, &t).on_click(cx.listener(|ws, _, _, cx| ws.run_tidy(cx)))),
+                    .child(button("tidy-ok", ek_core::trf!("Przenieś {total}", "Move {total}"), Btn::Primary, &t).on_click(cx.listener(|ws, _, _, cx| ws.run_tidy(cx)))),
             );
-        Some(modal("tidy", 1, px(440.), &t, body))
+        Some(modal("tidy", 1, px(440.), &t, ek_core::trf!("Posprzątać „{}”?", "Tidy up “{}”?", name_of(&tidy.dir)), body))
     }
 
     // ---------- duplicates ----------

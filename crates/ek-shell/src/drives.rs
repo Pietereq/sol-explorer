@@ -34,11 +34,11 @@ pub(crate) fn kind_from_drive_type(t: u32) -> DriveKind {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn default_label(t: u32) -> &'static str {
     match t {
-        DRIVE_FIXED | DRIVE_RAMDISK => "Dysk lokalny",
-        DRIVE_REMOVABLE => "Dysk wymienny",
-        DRIVE_REMOTE => "Dysk sieciowy",
-        DRIVE_CDROM => "Stacja dysków CD/DVD",
-        _ => "Dysk",
+        DRIVE_FIXED | DRIVE_RAMDISK => ek_core::tr("Dysk lokalny", "Local Disk"),
+        DRIVE_REMOVABLE => ek_core::tr("Dysk wymienny", "Removable Disk"),
+        DRIVE_REMOTE => ek_core::tr("Dysk sieciowy", "Network Drive"),
+        DRIVE_CDROM => ek_core::tr("Stacja dysków CD/DVD", "CD/DVD Drive"),
+        _ => ek_core::tr("Dysk", "Drive"),
     }
 }
 
@@ -68,7 +68,7 @@ pub fn drives() -> Vec<Drive> {
     #[cfg(not(windows))]
     {
         // Dev builds elsewhere: one "drive" for the root, so the sidebar tree works.
-        vec![Drive { root: std::path::PathBuf::from("/"), label: "System plików".into(), kind: DriveKind::Fixed, total: 0, free: 0 }]
+        vec![Drive { root: std::path::PathBuf::from("/"), label: ek_core::tr("System plików", "File system").into(), kind: DriveKind::Fixed, total: 0, free: 0 }]
     }
 }
 

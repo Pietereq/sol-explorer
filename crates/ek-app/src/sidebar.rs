@@ -1,5 +1,6 @@
 //! Sidebar: vertical tabs, favorites (tiles or list), drives, recent — order and visibility
 //! from the layout; settings button pinned at the bottom.
+use crate::a11y::Accessible;
 use crate::assets::icon;
 use crate::platform;
 use crate::theme::{Raised, Tokens, tokens};
@@ -58,6 +59,8 @@ impl Workspace {
         let p2 = path.clone();
         let el = div()
             .id(id)
+            .control(gpui::Role::Link, label.clone(), t)
+            .aria_selected(active)
             .mx(t.sp_half())
             .px(t.spacing)
             .h(t.row_height)
@@ -89,6 +92,8 @@ impl Workspace {
             let nav = f.clone();
             let tile = div()
                 .id(SharedString::from(format!("fav-{i}")))
+                .control(gpui::Role::Link, label.clone(), t)
+                .aria_selected(active)
                 .w(relative(1. / 3.))
                 .py(t.sp_half())
                 .flex()
@@ -128,6 +133,8 @@ impl Workspace {
                 let is_active = id == active;
                 let el = div()
                     .id(SharedString::from(format!("tab-{id}")))
+                    .control(gpui::Role::Tab, name.clone(), t)
+                    .aria_selected(is_active)
                     .group("tab")
                     .mx(t.sp_half())
                     .px(t.spacing)
@@ -145,6 +152,7 @@ impl Workspace {
                         d.child(
                             div()
                                 .id(SharedString::from(format!("tab-close-{id}")))
+                                .says(gpui::Role::Button, ek_core::tr("Zamknij kartę", "Close tab"))
                                 .invisible()
                                 .group_hover("tab", |s| s.visible())
                                 .rounded(t.radius / 2.)
@@ -172,6 +180,7 @@ impl Workspace {
         out.push(
             div()
                 .id("tab-new")
+                .control(gpui::Role::Button, ek_core::tr("Nowa karta", "New tab"), t)
                 .mx(t.sp_half())
                 .px(t.spacing)
                 .h(t.row_height)
@@ -183,7 +192,7 @@ impl Workspace {
                 .text_color(t.text_muted)
                 .hover(|s| s.bg(t.hover).text_color(t.text))
                 .child(icon("plus", px(15.), t.text_muted))
-                .child("Nowa karta")
+                .child(ek_core::tr("Nowa karta", "New tab"))
                 .on_click(cx.listener(|ws, _, _, cx| {
                     let p = ws.current_dir();
                     ws.open_tab(p, cx)
@@ -194,7 +203,7 @@ impl Workspace {
     }
 
     fn render_drives(&self, t: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut out = vec![self.place_item("this-pc".into(), "Ten komputer".into(), "monitor", t.text_muted, PathBuf::new(), t, cx)];
+        let mut out = vec![self.place_item("this-pc".into(), ek_core::tr("Ten komputer", "This PC").into(), "monitor", t.text_muted, PathBuf::new(), t, cx)];
         for (i, d) in self.drives.iter().enumerate() {
             let label = if d.label.is_empty() {
                 d.root.to_string_lossy().into_owned()
@@ -215,6 +224,8 @@ impl Workspace {
             let toggle = d.root.clone();
             let el = div()
                     .id(SharedString::from(format!("drive-{i}")))
+                    .control(gpui::Role::Link, if d.total > 0 { ek_core::trf!("{label}, {} wolne z {}", "{label}, {} free of {}", format_size(d.free), format_size(d.total)) } else { label.clone() }, t)
+                    .aria_selected(self.current_dir() == path)
                     .mx(t.sp_half())
                     .px(t.spacing)
                     .py(t.sp_half())
@@ -228,6 +239,8 @@ impl Workspace {
                         el.ml(-px(6.)).child(
                             div()
                                 .id(SharedString::from(format!("drive-chev-{i}")))
+                                .says(gpui::Role::Button, ek_core::tr("Rozwiń lub zwiń", "Expand or collapse"))
+                                .aria_expanded(expanded)
                                 .mt(px(2.))
                                 .size(px(16.))
                                 .flex()
@@ -261,7 +274,7 @@ impl Workspace {
                                     div()
                                         .text_size(t.font_size * 0.8)
                                         .text_color(t.text_muted)
-                                        .child(format!("{} wolne z {}", format_size(d.free), format_size(d.total))),
+                                        .child(ek_core::trf!("{} wolne z {}", "{} free of {}", format_size(d.free), format_size(d.total))),
                                 )
                             }),
                     )
@@ -291,11 +304,11 @@ impl Workspace {
         for s in self.settings.layout.sidebar_sections.clone() {
             match s {
                 SidebarSection::Tabs if self.settings.layout.tabs_position == TabsPosition::InList => {
-                    col = col.child(section_title("Karty", "layers", &t)).children(self.render_tabs(&t, cx));
+                    col = col.child(section_title(ek_core::tr("Karty", "Tabs"), "layers", &t)).children(self.render_tabs(&t, cx));
                 }
                 SidebarSection::Tabs => {}
                 SidebarSection::Favorites => {
-                    col = col.child(section_title("Ulubione", "star", &t));
+                    col = col.child(section_title(ek_core::tr("Ulubione", "Favorites"), "star", &t));
                     if self.settings.appearance.favorites_style == FavoritesStyle::Tiles {
                         col = col.child(self.render_favorite_tiles(&t, cx));
                     } else {
@@ -307,14 +320,14 @@ impl Workspace {
                 }
                 SidebarSection::Drives => {
                     if !self.labels.is_empty() {
-                        col = col.child(section_title("Tagi", "tag", &t)).children(self.render_tag_places(&t, cx));
+                        col = col.child(section_title(ek_core::tr("Tagi", "Tags"), "tag", &t)).children(self.render_tag_places(&t, cx));
                     }
-                    col = col.child(section_title("Dyski", "hard-drive", &t)).children(self.render_drives(&t, cx));
+                    col = col.child(section_title(ek_core::tr("Dyski", "Drives"), "hard-drive", &t)).children(self.render_drives(&t, cx));
                 }
                 SidebarSection::Recent => {
                     let items: Vec<PathBuf> = self.recent.items().iter().take(8).cloned().collect();
                     if !items.is_empty() {
-                        col = col.child(section_title("Ostatnie", "clock", &t));
+                        col = col.child(section_title(ek_core::tr("Ostatnie", "Recent"), "clock", &t));
                         for (i, p) in items.into_iter().enumerate() {
                             let (ic, color) = folder_look(&p, &t);
                             col = col.child(self.place_item(format!("recent-{i}").into(), platform::display_name(&p), ic, color, p, &t, cx));
@@ -345,13 +358,14 @@ impl Workspace {
                         .overflow_y_scroll()
                         .border_t_1()
                         .border_color(t.border)
-                        .child(section_title("Karty", "layers", &t))
+                        .child(section_title(ek_core::tr("Karty", "Tabs"), "layers", &t))
                         .children(tabs_el),
                 )
             })
             .child(
                 div()
                     .id("sidebar-settings")
+                    .control(gpui::Role::Button, ek_core::tr("Ustawienia", "Settings"), &t)
                     .m(t.sp_half())
                     .px(t.spacing)
                     .h(t.row_height)
@@ -364,7 +378,7 @@ impl Workspace {
                     .text_color(t.text_muted)
                     .hover(|s| s.bg(t.hover).text_color(t.text))
                     .child(icon("settings", px(16.), t.text_muted))
-                    .child("Ustawienia")
+                    .child(ek_core::tr("Ustawienia", "Settings"))
                     .on_click(cx.listener(|ws, _, w, cx| ws.toggle_settings(w, cx))),
             );
         if !card {
@@ -441,6 +455,10 @@ impl Workspace {
                 });
             let el = div()
                 .id(SharedString::from(format!("tree-{}-{i}", root.display())))
+                .control(gpui::Role::TreeItem, name.clone(), t)
+                .aria_level(r.depth + 1)
+                .aria_selected(active)
+                .when(!r.leaf, |d| d.aria_expanded(r.expanded))
                 .mx(t.sp_half())
                 .pl(t.spacing + px(14. * (r.depth + 1) as f32))
                 .pr(t.spacing)

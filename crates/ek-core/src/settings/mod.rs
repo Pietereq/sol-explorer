@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 pub use appearance::{
     accent_choice, base_theme_name, effective_theme, glass_highlight, mode_choice, opacity_percent, pick_gallery_theme, pick_theme, set_base_theme,
     set_mode_choice, step_opacity, theme_is_picked, AccentChoice, Appearance, Backdrop, ContentStyle, FavoritesStyle,
-    Mode, ModeChoice, TitleBar, ACCENTS,
+    Mode, ModeChoice, TitleBar, theme_label, ACCENTS,
 };
 pub use keys::{Action, Keymap};
 pub use layout::{SidePane, TabsPosition, ToolbarStyle, Column, ColumnKind, Density, Layout, Side, SidebarSection, ToolbarButton};
@@ -70,6 +70,9 @@ pub struct Settings {
     pub filter_subfolders: bool,
     /// Ctrl+Alt+O over another program's Open/Save dialog picks the file in Sol Explorer.
     pub dialog_bridge: bool,
+    /// Read every copied file back and compare it with the original.
+    pub verify_copies: bool,
+    pub language: crate::i18n::Language,
     pub favorites: Vec<PathBuf>,
     pub layout: Layout,
     pub size_policy: SizePolicySettings,
@@ -88,6 +91,8 @@ impl Default for Settings {
             check_updates: true,
             filter_subfolders: true,
             dialog_bridge: true,
+            verify_copies: false,
+            language: Default::default(),
             favorites: Vec::new(),
             layout: Layout::default(),
             size_policy: SizePolicySettings::default(),
@@ -103,7 +108,12 @@ impl Settings {
     }
 }
 
-const HEADER: &str = "# Ustawienia Sol Explorer. Brakujące pola przyjmują wartości domyślne.\n\n";
+fn header() -> &'static str {
+    crate::tr(
+        "# Ustawienia Sol Explorer. Brakujące pola przyjmują wartości domyślne.\n\n",
+        "# Sol Explorer settings. Missing fields take their default values.\n\n",
+    )
+}
 
 /// Loads settings and all themes (bundled + `dir/themes/*.toml`) from `dir`.
 /// Never fails; problems are returned as human-readable warnings.
@@ -111,9 +121,9 @@ const HEADER: &str = "# Ustawienia Sol Explorer. Brakujące pola przyjmują wart
 /// A file that does not parse (e.g. mid-edit) is reported as `Err` and the caller keeps its settings.
 pub fn reload(dir: &Path) -> Result<(Settings, Vec<Theme>, Vec<String>), String> {
     let file = dir.join(SETTINGS_FILE);
-    let src = fs::read_to_string(&file).map_err(|e| format!("Nie można odczytać {}: {e}", file.display()))?;
+    let src = fs::read_to_string(&file).map_err(|e| crate::trf!("Nie można odczytać {}: {e}", "Cannot read {}: {e}", file.display()))?;
     let mut s: Settings = toml::from_str(&src)
-        .map_err(|e| format!("Błąd w pliku ustawień ({}), zmiany nie zostały zastosowane.", e.message()))?;
+        .map_err(|e| crate::trf!("Błąd w pliku ustawień ({}), zmiany nie zostały zastosowane.", "There is an error in the settings file ({}), the changes were not applied.", e.message()))?;
     s.sanitize();
     let mut warnings = Vec::new();
     let themes = load_themes(dir, &mut warnings);
@@ -132,11 +142,11 @@ pub fn load(dir: &Path) -> (Settings, Vec<Theme>, Vec<String>) {
             Err(e) => {
                 let bak = dir.join(BACKUP_FILE);
                 let kept = match fs::rename(&file, &bak) {
-                    Ok(()) => format!("oryginał zapisano jako {}", bak.display()),
-                    Err(err) => format!("nie udało się zrobić kopii ({err})"),
+                    Ok(()) => crate::trf!("oryginał zapisano jako {}", "the original was saved as {}", bak.display()),
+                    Err(err) => crate::trf!("nie udało się zrobić kopii ({err})", "a copy could not be made ({err})"),
                 };
-                warnings.push(format!(
-                    "Plik ustawień {} jest uszkodzony, użyto domyślnych; {kept}. Błąd: {}",
+                warnings.push(crate::trf!(
+                    "Plik ustawień {} jest uszkodzony, użyto domyślnych; {kept}. Błąd: {}", "The settings file {} is damaged, defaults are used; {kept}. Error: {}",
                     file.display(),
                     e.message()
                 ));
@@ -149,8 +159,8 @@ pub fn load(dir: &Path) -> (Settings, Vec<Theme>, Vec<String>) {
             Settings::default()
         }
         Err(e) => {
-            warnings.push(format!(
-                "Nie można odczytać {}: {e}; użyto domyślnych ustawień.",
+            warnings.push(crate::trf!(
+                "Nie można odczytać {}: {e}; użyto domyślnych ustawień.", "Cannot read {}: {e}; default settings are used.",
                 file.display()
             ));
             Settings::default()
@@ -158,8 +168,8 @@ pub fn load(dir: &Path) -> (Settings, Vec<Theme>, Vec<String>) {
     };
     let themes = load_themes(dir, &mut warnings);
     if !themes.iter().any(|t| same_name(&t.name, &settings.theme)) {
-        warnings.push(format!(
-            "Motyw \"{}\" nie istnieje; użyto motywu \"{}\".",
+        warnings.push(crate::trf!(
+            "Motyw \"{}\" nie istnieje; użyto motywu \"{}\".", "The theme \"{}\" does not exist; \"{}\" is used.",
             settings.theme,
             find_theme(&themes, &settings.theme).name
         ));
@@ -169,8 +179,8 @@ pub fn load(dir: &Path) -> (Settings, Vec<Theme>, Vec<String>) {
 
 fn write_defaults(dir: &Path, warnings: &mut Vec<String>) {
     if let Err(e) = save(dir, &Settings::default()) {
-        warnings.push(format!(
-            "Nie można zapisać ustawień w {}: {e}",
+        warnings.push(crate::trf!(
+            "Nie można zapisać ustawień w {}: {e}", "Cannot save the settings in {}: {e}",
             dir.display()
         ));
     }
@@ -192,8 +202,8 @@ fn load_themes(dir: &Path, warnings: &mut Vec<String>) -> Vec<Theme> {
             .collect(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(e) => {
-            warnings.push(format!(
-                "Nie można odczytać folderu motywów {}: {e}",
+            warnings.push(crate::trf!(
+                "Nie można odczytać folderu motywów {}: {e}", "Cannot read the theme folder {}: {e}",
                 tdir.display()
             ));
             Vec::new()
@@ -213,7 +223,7 @@ fn load_themes(dir: &Path, warnings: &mut Vec<String>) -> Vec<Theme> {
                 Some(slot) => *slot = t,
                 None => themes.push(t),
             },
-            Err(e) => warnings.push(format!("Pominięto motyw {}: {e}", path.display())),
+            Err(e) => warnings.push(crate::trf!("Pominięto motyw {}: {e}", "Skipped the theme {}: {e}", path.display())),
         }
     }
     themes
@@ -243,7 +253,7 @@ fn default_theme() -> &'static Theme {
 pub fn save(dir: &Path, s: &Settings) -> io::Result<()> {
     let body =
         toml::to_string_pretty(s).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    write_atomic(&dir.join(SETTINGS_FILE), &format!("{HEADER}{body}"))
+    write_atomic(&dir.join(SETTINGS_FILE), &format!("{}{body}", header()))
 }
 
 /// Writes `t` to `dir/themes/<name>.toml` ("Zapisz jako nowy motyw"); returns the path.

@@ -1,9 +1,11 @@
 //! Updates: look for a newer release on GitHub (at start, then once a day, or on
 //! demand), show a bar with "Zainstaluj", download the installer and hand over to it.
+use crate::a11y::Accessible;
 use crate::assets::icon;
 use crate::theme::tokens;
 use crate::workspace::Workspace;
 use ek_core::update::{Release, REPO, latest_release_url, newer_than, parse_latest};
+use ek_core::{tr, trf};
 use gpui::{AnyElement, App, Context, div, prelude::*, px};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -35,6 +37,18 @@ pub fn state() -> UpdateState {
     SHARED.lock().unwrap().state.clone()
 }
 
+/// Test address for the release info (a local file:// works too); never in releases,
+/// where it would let another program choose what gets installed.
+fn test_url() -> Option<String> {
+    if cfg!(debug_assertions) { std::env::var("EK_UPDATE_URL").ok() } else { None }
+}
+
+/// Is any window working on files? The installer ends the program at once.
+/// Call it outside of window updates.
+fn files_busy(cx: &App) -> bool {
+    cx.windows().into_iter().filter_map(|w| w.downcast::<Workspace>()).any(|w| w.read(cx).is_ok_and(Workspace::busy))
+}
+
 fn set(s: UpdateState) {
     SHARED.lock().unwrap().state = s;
 }
@@ -42,19 +56,19 @@ fn set(s: UpdateState) {
 /// Short status line for the settings page.
 pub fn status_text(s: &UpdateState) -> String {
     match s {
-        UpdateState::Idle => "Jeszcze nie sprawdzano.".into(),
-        UpdateState::Checking => "Sprawdzam…".into(),
-        UpdateState::UpToDate => "Masz najnowszą wersję.".into(),
-        UpdateState::Available(r) => format!("Dostępna wersja {}.", r.version),
-        UpdateState::Downloading(r) => format!("Pobieram wersję {}…", r.version),
-        UpdateState::Failed(e) => format!("Nie udało się sprawdzić: {e}"),
+        UpdateState::Idle => ek_core::tr("Jeszcze nie sprawdzano.", "Not checked yet.").into(),
+        UpdateState::Checking => ek_core::tr("Sprawdzam…", "Checking…").into(),
+        UpdateState::UpToDate => ek_core::tr("Masz najnowszą wersję.", "You have the latest version.").into(),
+        UpdateState::Available(r) => ek_core::trf!("Dostępna wersja {}.", "Version {} is available.", r.version),
+        UpdateState::Downloading(r) => ek_core::trf!("Pobieram wersję {}…", "Downloading version {}…", r.version),
+        UpdateState::Failed(e) => ek_core::trf!("Nie udało się sprawdzić: {e}", "Could not check: {e}"),
     }
 }
 
 impl Workspace {
     /// At start and once a day (when turned on in settings).
     pub fn auto_check_updates(&mut self, cx: &mut Context<Self>) {
-        if !self.settings.check_updates || !(ek_core::update::has_repo() || std::env::var_os("EK_UPDATE_URL").is_some()) {
+        if !self.settings.check_updates || !(ek_core::update::has_repo() || test_url().is_some()) {
             return;
         }
         let due = SHARED.lock().unwrap().last_check.is_none_or(|t| t.elapsed() >= EVERY);
@@ -64,10 +78,9 @@ impl Workspace {
     }
 
     pub fn check_updates(&mut self, cx: &mut Context<Self>) {
-        // EK_UPDATE_URL: test address for the release info (a local file:// works too).
-        let test_url = std::env::var("EK_UPDATE_URL").ok();
+        let test_url = test_url();
         if !ek_core::update::has_repo() && test_url.is_none() {
-            set(UpdateState::Failed("ta kopia jest zbudowana lokalnie; aktualizacje mają wersje z instalatora".into()));
+            set(UpdateState::Failed(ek_core::tr("ta kopia jest zbudowana lokalnie; aktualizacje mają wersje z instalatora", "this copy was built locally; versions from the installer get updates").into()));
             cx.notify();
             return;
         }
@@ -102,30 +115,50 @@ impl Workspace {
         }));
     }
 
-    /// Download the installer, start it and quit (it restarts the new version).
+    /// Download the installer, check it, start it and quit (it restarts the new
+    /// version). Never while files are being copied: the installer ends the program.
     pub fn install_update(&mut self, cx: &mut Context<Self>) {
         let UpdateState::Available(r) = state() else { return };
+        if self.busy() {
+            return self.warn(tr("Poczekaj, aż skończą się operacje na plikach, i wtedy zainstaluj.", "Wait for the file operations to finish, then install."), cx);
+        }
+        if test_url().is_none() && !r.installer_url.starts_with(&format!("https://github.com/{REPO}/")) {
+            return self.warn(tr("Aktualizacja wskazuje na nieznany adres i nie została pobrana.", "The update points to an unknown address and was not downloaded."), cx);
+        }
         set(UpdateState::Downloading(r.clone()));
         cx.notify();
         let rel = r.clone();
-        let task = cx.background_spawn(async move {
+        let fetch = cx.background_spawn(async move {
             let dir = std::env::temp_dir().join("SolExplorer-aktualizacja");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let file = dir.join(&rel.installer_name);
             ek_shell::update::download(&rel.installer_url, &file)?;
-            ek_shell::update::run_installer(&file)
+            Ok::<_, String>((file, rel.sha256))
         });
         self._bg.push(cx.spawn(async move |this, cx| {
-            match task.await {
+            let result = match fetch.await {
+                Ok((file, sha256)) => {
+                    // Something may have been started during the download, in any window.
+                    while cx.update(|cx| files_busy(cx)) {
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
+                    }
+                    // Checked right before it runs, not when it was downloaded.
+                    cx.background_spawn(async move {
+                        ek_core::update::verify_file(&file, &sha256)?;
+                        ek_shell::update::run_installer(&file)
+                    })
+                    .await
+                }
+                Err(e) => Err(e),
+            };
+            match result {
                 Ok(()) => {
                     let _ = cx.update(|cx: &mut App| cx.quit());
                 }
                 Err(e) => {
+                    ek_core::log::write(&format!("update: {e}"));
                     set(UpdateState::Available(r));
-                    let _ = this.update(cx, |ws, cx| {
-                        ws.warnings.push(format!("Aktualizacja się nie udała: {e}"));
-                        cx.notify();
-                    });
+                    let _ = this.update(cx, |ws, cx| ws.warn(trf!("Aktualizacja się nie udała: {e}", "The update failed: {e}"), cx));
                 }
             }
         }));
@@ -147,6 +180,7 @@ impl Workspace {
         let btn = |id: &'static str, label: &'static str, primary: bool| {
             div()
                 .id(id)
+                .control(gpui::Role::Button, label, &t)
                 .px(t.spacing)
                 .h(px(24.))
                 .flex()
@@ -174,19 +208,19 @@ impl Workspace {
                 .border_color(t.accent)
                 .child(icon("refresh-cw", px(15.), t.accent))
                 .child(div().flex_1().child(if busy {
-                    format!("Pobieram Sol Explorer {v}… program uruchomi się ponownie sam.")
+                    ek_core::trf!("Pobieram Sol Explorer {v}… program uruchomi się ponownie sam.", "Downloading Sol Explorer {v}… the program will restart by itself.")
                 } else {
-                    format!("Dostępna nowa wersja Sol Explorer: {v} (masz {CURRENT}).")
+                    ek_core::trf!("Dostępna nowa wersja Sol Explorer: {v} (masz {CURRENT}).", "A new version of Sol Explorer is available: {v} (you have {CURRENT}).")
                 }))
                 .when(!busy, |d| {
                     d.when(!page.is_empty(), |d| {
-                        d.child(btn("upd-notes", "Co nowego", false).on_click(move |_, _, cx| cx.open_url(&page)))
+                        d.child(btn("upd-notes", ek_core::tr("Co nowego", "What's new"), false).on_click(move |_, _, cx| cx.open_url(&page)))
                     })
-                    .child(btn("upd-later", "Później", false).on_click(cx.listener(move |_, _, _, cx| {
+                    .child(btn("upd-later", ek_core::tr("Później", "Later"), false).on_click(cx.listener(move |_, _, _, cx| {
                         SHARED.lock().unwrap().dismissed = Some(v.clone());
                         cx.notify();
                     })))
-                    .child(btn("upd-install", "Zainstaluj", true).on_click(cx.listener(|ws, _, _, cx| ws.install_update(cx))))
+                    .child(btn("upd-install", ek_core::tr("Zainstaluj", "Install"), true).on_click(cx.listener(|ws, _, _, cx| ws.install_update(cx))))
                 })
                 .into_any_element(),
         )

@@ -91,19 +91,55 @@ impl Default for Appearance {
     }
 }
 
-/// Accent presets shown as color dots (Polish names).
-pub const ACCENTS: [(&str, u32); 10] = [
-    ("Pomarańcz", 0xe8743bff),
-    ("Bursztyn", 0xd9a03aff),
-    ("Zieleń", 0x3fae6aff),
-    ("Morski", 0x26a69aff),
-    ("Błękit", 0x3b8eeaff),
-    ("Indygo", 0x6c6fe0ff),
-    ("Fiolet", 0x9b5de5ff),
-    ("Róż", 0xe0559aff),
-    ("Czerwień", 0xe0524fff),
-    ("Grafit", 0x8a93a3ff),
+/// Accent presets shown as color dots, with Polish and English names.
+pub const ACCENTS: [((&str, &str), u32); 10] = [
+    (("Pomarańcz", "Orange"), 0xe8743bff),
+    (("Bursztyn", "Amber"), 0xd9a03aff),
+    (("Zieleń", "Green"), 0x3fae6aff),
+    (("Morski", "Teal"), 0x26a69aff),
+    (("Błękit", "Blue"), 0x3b8eeaff),
+    (("Indygo", "Indigo"), 0x6c6fe0ff),
+    (("Fiolet", "Purple"), 0x9b5de5ff),
+    (("Róż", "Pink"), 0xe0559aff),
+    (("Czerwień", "Red"), 0xe0524fff),
+    (("Grafit", "Graphite"), 0x8a93a3ff),
 ];
+
+/// A theme's name as shown. The built-in ones are known by their Polish names in files
+/// and settings; an English interface translates them on screen only.
+pub fn theme_label(name: &str) -> String {
+    if !crate::i18n::english() {
+        return name.to_string();
+    }
+    let (base, copy) = match name.find(" (moja") {
+        Some(i) => name.split_at(i),
+        None => (name, ""),
+    };
+    let base = match base {
+        "Atrament" => "Ink",
+        "Brzoskwinia" => "Peach",
+        "Dzień" => "Day",
+        "Fiord" => "Fjord",
+        "Głębia" => "Depth",
+        "Grafit" => "Graphite",
+        "Kawa" => "Coffee",
+        "Kontrast" => "Contrast",
+        "Las" => "Forest",
+        "Lawenda" => "Lavender",
+        "Mgła" => "Fog",
+        "Noc" => "Night",
+        "OLED Grafit" => "OLED Graphite",
+        "Papier" => "Paper",
+        "Północ" => "Midnight",
+        "Pustynia" => "Desert",
+        "Śliwka" => "Plum",
+        "Szałwia" => "Sage",
+        "Szkło" => "Glass",
+        "Szkło nocą" => "Glass at night",
+        other => other,
+    };
+    format!("{base}{}", copy.replace("(moja", "(mine"))
+}
 
 /// Mix `a` toward `b` by `t` (0..1), opaque result.
 pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
@@ -334,7 +370,7 @@ mod tests {
         let themes = bundled_themes();
         assert_eq!(themes.len(), 23);
         for t in &themes {
-            for (accent_name, c) in ACCENTS {
+            for ((accent_name, _), c) in ACCENTS {
                 let a = Appearance { accent: Some(Rgba(c)), ..Appearance::default() };
                 let e = effective_theme(&themes, &t.name, &a, t.is_dark());
                 assert_eq!(e.name, t.name);

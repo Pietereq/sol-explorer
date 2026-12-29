@@ -10,7 +10,8 @@ pub fn drop_op(sources: &[PathBuf], target: &Path, effect: DropEffect) -> Option
     let kind = match effect {
         DropEffect::None => return None,
         DropEffect::Move => OpKind::Move,
-        DropEffect::Copy | DropEffect::Link => OpKind::Copy,
+        DropEffect::Copy => OpKind::Copy,
+        DropEffect::Link => OpKind::Shortcut,
     };
     let sources: Vec<PathBuf> = sources
         .iter()
@@ -71,8 +72,8 @@ mod tests {
     }
 
     #[test]
-    fn link_effect_is_treated_as_copy() {
-        // v1 has no "create shortcut"; never silently do nothing on Alt-drag.
-        assert_eq!(drop_op(&[p("/a/x")], Path::new("/b"), DropEffect::Link).unwrap().kind, OpKind::Copy);
+    fn alt_drag_makes_a_shortcut_even_in_the_same_folder() {
+        assert_eq!(drop_op(&[p("/a/x")], Path::new("/b"), DropEffect::Link).unwrap().kind, OpKind::Shortcut);
+        assert_eq!(drop_op(&[p("/a/x")], Path::new("/a"), DropEffect::Link).unwrap().sources, vec![p("/a/x")]);
     }
 }

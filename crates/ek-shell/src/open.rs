@@ -17,7 +17,7 @@ pub fn try_open(path: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = path;
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
 }
 
@@ -37,12 +37,12 @@ pub fn open_terminal(dir: &Path) -> Result<(), String> {
             .creation_flags(CREATE_NEW_CONSOLE)
             .spawn()
             .map(drop)
-            .map_err(|e| format!("Nie można otworzyć terminala: {e}"))
+            .map_err(|e| ek_core::trf!("Nie można otworzyć terminala: {e}", "Cannot open the terminal: {e}"))
     }
     #[cfg(not(windows))]
     {
         let _ = dir;
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
 }
 
@@ -62,7 +62,7 @@ pub fn try_reveal_properties(paths: &[PathBuf]) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = paths;
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
 }
 
@@ -86,15 +86,15 @@ mod win {
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
-        unsafe { ShellExecuteExW(&mut info) }.map_err(|e| format!("Nie można otworzyć „{}”: {}", path.display(), win_err(&e)))
+        unsafe { ShellExecuteExW(&mut info) }.map_err(|e| ek_core::trf!("Nie można otworzyć „{}”: {}", "Cannot open “{}”: {}", path.display(), win_err(&e)))
     }
 
     pub(super) fn properties(paths: &[PathBuf]) -> Result<(), String> {
         ensure_com(true);
         let items = item_array(paths)?;
         let data: IDataObject =
-            unsafe { items.BindToHandler(None, &BHID_DataObject) }.map_err(|e| format!("Nie można pokazać właściwości: {}", win_err(&e)))?;
-        unsafe { SHMultiFileProperties(&data, 0) }.map_err(|e| format!("Nie można pokazać właściwości: {}", win_err(&e)))
+            unsafe { items.BindToHandler(None, &BHID_DataObject) }.map_err(|e| ek_core::trf!("Nie można pokazać właściwości: {}", "Cannot show the properties: {}", win_err(&e)))?;
+        unsafe { SHMultiFileProperties(&data, 0) }.map_err(|e| ek_core::trf!("Nie można pokazać właściwości: {}", "Cannot show the properties: {}", win_err(&e)))
     }
 }
 

@@ -4,8 +4,8 @@
 use serde::Deserialize;
 use std::cmp::Ordering;
 
-/// Where releases are published (`owner/repo` on GitHub). Release builds get it from
-/// the `EK_REPO` variable the GitHub workflow sets; local builds don't check for updates.
+/// Where releases are published (`owner/repo` on GitHub); the GitHub workflow sets
+/// `EK_REPO`, so a fork updates from its own releases.
 pub const REPO: &str = match option_env!("EK_REPO") {
     Some(r) => r,
     None => "Pietereq/sol-explorer",
@@ -56,6 +56,8 @@ pub struct Release {
     pub installer_url: String,
     pub installer_name: String,
     pub size: u64,
+    /// SHA-256 of the installer (lowercase hex), as GitHub computed it.
+    pub sha256: String,
     /// Release page, for "what's new".
     pub page_url: String,
     pub notes: String,
@@ -82,6 +84,30 @@ struct GhAsset {
     browser_download_url: String,
     #[serde(default)]
     size: u64,
+    /// "sha256:…"
+    #[serde(default)]
+    digest: Option<String>,
+}
+
+/// Is `file` exactly what the release says? Catches a cut-off or altered download.
+pub fn verify_file(file: &std::path::Path, sha256: &str) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        match f.read(&mut buf).map_err(|e| e.to_string())? {
+            0 => break,
+            n => h.update(&buf[..n]),
+        }
+    }
+    let got: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if got == sha256 {
+        Ok(())
+    } else {
+        Err(crate::tr("pobrany plik różni się od opublikowanego i nie został uruchomiony", "the downloaded file differs from the published one and was not run").into())
+    }
 }
 
 /// The release in GitHub's "latest release" answer, if it is a usable one.
@@ -92,8 +118,14 @@ pub fn parse_latest(json: &str) -> Option<Release> {
     }
     let version = Version::parse(&r.tag_name)?;
     let asset = r.assets.into_iter().find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))?;
+    // Without a checksum there is nothing to check the download against.
+    let sha256 = asset.digest.as_deref()?.strip_prefix("sha256:")?.to_ascii_lowercase();
+    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) || asset.name.contains(['/', '\\', ':']) {
+        return None;
+    }
     Some(Release {
         version,
+        sha256,
         installer_url: asset.browser_download_url,
         installer_name: asset.name,
         size: asset.size,
@@ -120,7 +152,8 @@ mod tests {
         "prerelease": false,
         "assets": [
             {"name": "eksplorator.exe", "browser_download_url": "https://x/eksplorator.exe", "size": 10},
-            {"name": "Eksplorator-0.3.1-setup.exe", "browser_download_url": "https://x/setup.exe", "size": 9000000}
+            {"name": "Eksplorator-0.3.1-setup.exe", "browser_download_url": "https://x/setup.exe", "size": 9000000,
+             "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"}
         ]
     }"#;
 
@@ -142,6 +175,19 @@ mod tests {
         assert_eq!(r.installer_name, "Eksplorator-0.3.1-setup.exe");
         assert_eq!(r.size, 9000000);
         assert_eq!(r.notes, "Nowości");
+    }
+
+    #[test]
+    fn only_the_published_file_passes() {
+        let r = parse_latest(SAMPLE).unwrap();
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("setup.exe");
+        std::fs::write(&f, "abc").unwrap();
+        assert_eq!(verify_file(&f, &r.sha256), Ok(()));
+        std::fs::write(&f, "abd").unwrap();
+        assert!(verify_file(&f, &r.sha256).is_err());
+        assert!(parse_latest(&SAMPLE.replace("sha256:", "md5:")).is_none(), "no checksum, no update");
+        assert!(parse_latest(&SAMPLE.replace("Eksplorator-0.3.1-setup.exe", "../x-setup.exe")).is_none());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Rename many files at once (F2 with several selected): template, find and
 //! replace, letter case, with a live preview of every new name.
 
+use crate::a11y::{Accessible, toggled};
 use crate::modal::{Btn, actions, button, link, modal, title};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{Tokens, tokens};
@@ -49,9 +50,9 @@ impl Workspace {
         }
         let others: HashSet<String> =
             view.all.iter().filter(|e| !sel.contains(&*e.path)).map(|e| e.name.to_string()).collect();
-        let template = cx.new(|cx| TextInput::new("np. Wakacje {n}  ·  {name}  ·  {date}", cx));
-        let find = cx.new(|cx| TextInput::new("Znajdź", cx));
-        let replace = cx.new(|cx| TextInput::new("Zamień na", cx));
+        let template = cx.new(|cx| TextInput::new(ek_core::tr("np. Wakacje {n}  ·  {name}  ·  {date}", "e.g. Holiday {n}  ·  {name}  ·  {date}"), cx));
+        let find = cx.new(|cx| TextInput::new(ek_core::tr("Znajdź", "Find"), cx));
+        let replace = cx.new(|cx| TextInput::new(ek_core::tr("Zamień na", "Replace with"), cx));
         let subs = vec![
             cx.subscribe_in(&template, window, |ws, _, ev, w, cx| ws.on_batch_input(Field::Template, ev, w, cx)),
             cx.subscribe_in(&find, window, |ws, _, ev, w, cx| ws.on_batch_input(Field::Find, ev, w, cx)),
@@ -135,7 +136,7 @@ impl Workspace {
                 if !done.is_empty() {
                     let steps = done.iter().map(|(from, to)| ek_core::undo::Step::Move { now: to.clone(), before: from.clone() }).collect();
                     let group = ws.new_group();
-                    ws.undo.push(group, "Zbiorcza zmiana nazw", steps);
+                    ws.undo.push(group, ek_core::tr("Zbiorcza zmiana nazw", "Batch rename"), steps);
                 }
                 if let Some(d) = &dir {
                     ws.reload_dir(d, cx);
@@ -163,6 +164,8 @@ impl Workspace {
             let on = rule.case == c;
             div()
                 .id(SharedString::from(format!("br-case-{c:?}")))
+                .control(gpui::Role::RadioButton, c.label(), &t)
+                .aria_toggled(toggled(on))
                 .px(t.spacing)
                 .py(px(3.))
                 .rounded(t.radius)
@@ -185,6 +188,8 @@ impl Workspace {
         let toggle = |id: &'static str, label: &'static str, on: bool, f: fn(&mut RenameRule)| {
             div()
                 .id(id)
+                .control(gpui::Role::CheckBox, label, &t)
+                .aria_toggled(toggled(on))
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -198,31 +203,31 @@ impl Workspace {
         let rows = div().flex().flex_col().children(b.planned.iter().take(PREVIEW_ROWS).map(|p| preview_row(p, &t)));
         let more = b.planned.len().saturating_sub(PREVIEW_ROWS);
         let status = if errors > 0 {
-            format!("Popraw {errors} {} zaznaczonych na czerwono", if errors == 1 { "nazwę" } else { "nazw" })
+            ek_core::trf!("Popraw {errors} {} zaznaczonych na czerwono", "Fix {errors} {} marked in red", if errors == 1 { ek_core::tr("nazwę", "name") } else { ek_core::tr("nazw", "names") })
         } else {
-            format!("Zmieni się {changed} z {} nazw", b.planned.len())
+            ek_core::trf!("Zmieni się {changed} z {} nazw", "{changed} of {} names will change", b.planned.len())
         };
         let ok = can_apply(&b.planned) && !b.running;
         let body = div()
             .flex()
             .flex_col()
             .gap(t.spacing)
-            .child(title(format!("Zmień nazwy {} elementów", b.items.len()), &t))
-            .child(field("Szablon", &b.template))
-            .child(div().text_size(t.font_size * 0.85).text_color(t.text_muted).pl(px(98.)).child("{name} stara nazwa · {n} numer · {date} data modyfikacji · {ext} rozszerzenie"))
-            .child(field("Znajdź", &b.find))
-            .child(field("Zamień na", &b.replace))
-            .child(div().flex().items_center().gap(t.spacing).child(div().w(px(90.)).text_color(t.text_muted).child("Litery")).child(case_pills))
+            .child(title(ek_core::trf!("Zmień nazwy {} elementów", "Rename {} items", b.items.len()), &t))
+            .child(field(ek_core::tr("Szablon", "Template"), &b.template))
+            .child(div().text_size(t.font_size * 0.85).text_color(t.text_muted).pl(px(98.)).child(ek_core::tr("{name} stara nazwa · {n} numer · {date} data modyfikacji · {ext} rozszerzenie", "{name} old name · {n} number · {date} date modified · {ext} extension")))
+            .child(field(ek_core::tr("Znajdź", "Find"), &b.find))
+            .child(field(ek_core::tr("Zamień na", "Replace with"), &b.replace))
+            .child(div().flex().items_center().gap(t.spacing).child(div().w(px(90.)).text_color(t.text_muted).child(ek_core::tr("Litery", "Letter case"))).child(case_pills))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(t.spacing * 2.)
                     .pl(px(98.))
-                    .child(stepper("br-start", "Numer od", rule.start.to_string(), |r| r.start = r.start.saturating_sub(1), |r| r.start += 1))
-                    .child(stepper("br-digits", "Cyfr", rule.digits.to_string(), |r| r.digits = r.digits.saturating_sub(1).max(1), |r| r.digits = (r.digits + 1).min(6)))
-                    .child(toggle("br-ext", "Także rozszerzenie", rule.include_ext, |r| r.include_ext = !r.include_ext))
-                    .child(toggle("br-case", "Rozróżniaj wielkość liter", rule.case_sensitive, |r| r.case_sensitive = !r.case_sensitive)),
+                    .child(stepper("br-start", ek_core::tr("Numer od", "Start at"), rule.start.to_string(), |r| r.start = r.start.saturating_sub(1), |r| r.start += 1))
+                    .child(stepper("br-digits", ek_core::tr("Cyfr", "Digits"), rule.digits.to_string(), |r| r.digits = r.digits.saturating_sub(1).max(1), |r| r.digits = (r.digits + 1).min(6)))
+                    .child(toggle("br-ext", ek_core::tr("Także rozszerzenie", "Extension too"), rule.include_ext, |r| r.include_ext = !r.include_ext))
+                    .child(toggle("br-case", ek_core::tr("Rozróżniaj wielkość liter", "Match case"), rule.case_sensitive, |r| r.case_sensitive = !r.case_sensitive)),
             )
             .child(
                 div()
@@ -234,19 +239,19 @@ impl Workspace {
                     .border_color(t.border)
                     .bg(t.bg)
                     .child(rows)
-                    .when(more > 0, |d| d.child(div().p(t.sp_half()).text_color(t.text_muted).child(format!("…i {more} więcej")))),
+                    .when(more > 0, |d| d.child(div().p(t.sp_half()).text_color(t.text_muted).child(ek_core::trf!("…i {more} więcej", "…and {more} more")))),
             )
             .child(div().text_color(if errors > 0 { t.danger } else { t.text_muted }).child(status))
             .child(
                 actions()
-                    .child(button("br-cancel", "Anuluj", Btn::Plain, &t).on_click(cx.listener(|ws, _, w, cx| ws.close_batch_rename(w, cx))))
+                    .child(button("br-cancel", ek_core::tr("Anuluj", "Cancel"), Btn::Plain, &t).on_click(cx.listener(|ws, _, w, cx| ws.close_batch_rename(w, cx))))
                     .child(
-                        button("br-apply", if b.running { "Zmieniam…" } else { "Zmień nazwy" }, Btn::Primary, &t)
+                        button("br-apply", if b.running { ek_core::tr("Zmieniam…", "Renaming…") } else { ek_core::tr("Zmień nazwy", "Rename") }, Btn::Primary, &t)
                             .when(!ok, |d| d.opacity(0.5).cursor_default())
                             .on_click(cx.listener(|ws, _, w, cx| ws.apply_batch_rename(w, cx))),
                     ),
             );
-        Some(modal("batch-rename", b.items.len() as u64, px(640.), &t, body))
+        Some(modal("batch-rename", b.items.len() as u64, px(640.), &t, ek_core::trf!("Zmień nazwy {} elementów", "Rename {} items", b.items.len()), body))
     }
 }
 

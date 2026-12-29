@@ -65,9 +65,9 @@ pub fn produce(v: Virtual, inp: Inputs, cancel: &CancelToken, send: Send) {
             let si = crate::search_ui::index();
             if si.index.read().unwrap().is_empty() {
                 let msg = if si.building.load(Ordering::SeqCst) {
-                    "Indeks plików jest jeszcze budowany. Odśwież (F5) za chwilę."
+                    ek_core::tr("Indeks plików jest jeszcze budowany. Odśwież (F5) za chwilę.", "The file index is still being built. Refresh (F5) in a moment.")
                 } else {
-                    "Brak indeksu plików. Otwórz wyszukiwanie (Ctrl+Shift+F), żeby go zbudować."
+                    ek_core::tr("Brak indeksu plików. Otwórz wyszukiwanie (Ctrl+Shift+F), żeby go zbudować.", "There is no file index. Open search (Ctrl+Shift+F) to build it.")
                 };
                 send(ListEvent::Error(msg.into()));
                 return;
@@ -76,11 +76,11 @@ pub fn produce(v: Virtual, inp: Inputs, cancel: &CancelToken, send: Send) {
             crate::search_ui::search(&text, scope.as_deref(), crate::search_ui::TAB_HITS).iter().map(crate::search_ui::hit_entry).collect()
         }
         Virtual::Duplicates(dir) => {
-            let groups = with_progress(&send, |n| format!("Szukam duplikatów… sprawdzono {} plików", crate::search_ui::group_digits(n)), |count| {
+            let groups = with_progress(&send, |n| ek_core::trf!("Szukam duplikatów… sprawdzono {} plików", "Looking for duplicates… {} files checked", crate::search_ui::group_digits(n)), |count| {
                 ek_core::dupes::find_duplicates(&dir, cancel, count)
             });
             if groups.is_empty() && !cancel.is_cancelled() {
-                send(ListEvent::Error("Nie znaleziono duplikatów.".into()));
+                send(ListEvent::Error(ek_core::tr("Nie znaleziono duplikatów.", "No duplicates found.").into()));
                 return;
             }
             let mut out = Vec::new();
@@ -88,7 +88,7 @@ pub fn produce(v: Virtual, inp: Inputs, cancel: &CancelToken, send: Send) {
                 for f in &g.files {
                     if let Some(e) = entry_for(f) {
                         let where_ = f.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                        notes.push((f.clone(), format!("Grupa {} · {}× · do odzyskania {} · {where_}", i + 1, g.files.len(), format_size(g.wasted()))));
+                        notes.push((f.clone(), ek_core::trf!("Grupa {} · {}× · do odzyskania {} · {where_}", "Group {} · {}× · {} to free up · {where_}", i + 1, g.files.len(), format_size(g.wasted()))));
                         out.push(e);
                     }
                 }
@@ -96,10 +96,10 @@ pub fn produce(v: Virtual, inp: Inputs, cancel: &CancelToken, send: Send) {
             out
         }
         Virtual::Compare(left, right) => {
-            send(ListEvent::Status("Porównuję foldery…".into()));
+            send(ListEvent::Status(ek_core::tr("Porównuję foldery…", "Comparing folders…").into()));
             let diffs = ek_core::compare::compare_dirs(&left, &right, cancel);
             if diffs.is_empty() && !cancel.is_cancelled() {
-                send(ListEvent::Error("Foldery mają tę samą zawartość.".into()));
+                send(ListEvent::Error(ek_core::tr("Foldery mają tę samą zawartość.", "The folders have the same contents.").into()));
                 return;
             }
             diffs
@@ -126,7 +126,7 @@ pub fn produce(v: Virtual, inp: Inputs, cancel: &CancelToken, send: Send) {
         Virtual::Archive(file, inner) => match ek_core::archive::list(&file, chrono::Local::now().offset().local_minus_utc()) {
             Ok(items) => ek_core::archive::children(&items, &inner).into_iter().map(|it| archive_entry(&file, it)).collect(),
             Err(e) => {
-                send(ListEvent::Error(format!("Nie można otworzyć archiwum: {e}")));
+                send(ListEvent::Error(ek_core::trf!("Nie można otworzyć archiwum: {e}", "Cannot open the archive: {e}")));
                 return;
             }
         },

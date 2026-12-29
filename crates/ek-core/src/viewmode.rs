@@ -104,14 +104,14 @@ impl ViewLevel {
 
     pub fn label(self) -> &'static str {
         match self {
-            ViewLevel::Details => "Szczegóły",
-            ViewLevel::List => "Lista",
-            ViewLevel::Tiles => "Kafelki",
-            ViewLevel::MediumIcons => "Średnie ikony",
-            ViewLevel::LargeIcons => "Duże ikony",
-            ViewLevel::ExtraLargeIcons => "Bardzo duże ikony",
-            ViewLevel::SmallIcons => "Małe ikony",
-            ViewLevel::Content => "Zawartość",
+            ViewLevel::Details => crate::tr("Szczegóły", "Details"),
+            ViewLevel::List => crate::tr("Lista", "List"),
+            ViewLevel::Tiles => crate::tr("Kafelki", "Tiles"),
+            ViewLevel::MediumIcons => crate::tr("Średnie ikony", "Medium icons"),
+            ViewLevel::LargeIcons => crate::tr("Duże ikony", "Large icons"),
+            ViewLevel::ExtraLargeIcons => crate::tr("Bardzo duże ikony", "Extra large icons"),
+            ViewLevel::SmallIcons => crate::tr("Małe ikony", "Small icons"),
+            ViewLevel::Content => crate::tr("Zawartość", "Content"),
         }
     }
 }
@@ -132,9 +132,9 @@ impl GroupBy {
     pub const ALL: [GroupBy; 3] = [GroupBy::None, GroupBy::Modified, GroupBy::Kind];
     pub fn label(self) -> &'static str {
         match self {
-            GroupBy::None => "Brak",
-            GroupBy::Modified => "Data modyfikacji",
-            GroupBy::Kind => "Typ",
+            GroupBy::None => crate::tr("Brak", "None"),
+            GroupBy::Modified => crate::tr("Data modyfikacji", "Date modified"),
+            GroupBy::Kind => crate::tr("Typ", "Type"),
         }
     }
 }

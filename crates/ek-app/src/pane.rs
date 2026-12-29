@@ -90,8 +90,8 @@ impl Workspace {
             self.big_picture(&e, box_px, scale, &t, cx)
         } else if !e.is_dir() && preview::is_text_ext(&e.ext) {
             match self.ensure_text(&e.path, cx) {
-                None => muted("Wczytywanie…".into(), &t),
-                Some(None) => hint("Tego pliku nie da się pokazać jako tekst.", &t),
+                None => muted(ek_core::tr("Wczytywanie…", "Loading…").into(), &t),
+                Some(None) => hint(ek_core::tr("Tego pliku nie da się pokazać jako tekst.", "This file cannot be shown as text."), &t),
                 Some(Some(text)) => div()
                     .id("ql-text")
                     .w(px(box_px * 1.2))
@@ -117,7 +117,7 @@ impl Workspace {
             .child(icons::icon(&e, px(20.), &t, cx))
             .child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).child(e.name.to_string()))
             .child(
-                crate::modal::link("ql-open", "Otwórz (Enter)", &t)
+                crate::modal::link("ql-open", ek_core::tr("Otwórz (Enter)", "Open (Enter)"), &t)
                     .on_click(cx.listener(|_, _, w, cx| w.dispatch_action(Box::new(crate::actions::OpenSelected), cx))),
             )
             .child(crate::modal::link("ql-close", "×", &t).on_click(cx.listener(|ws, _, _, cx| {
@@ -131,9 +131,9 @@ impl Workspace {
             .child(head)
             .child(div().flex().justify_center().child(body))
             .child(div().text_color(t.text_muted).text_size(t.font_size * 0.9).child(info))
-            .child(div().text_color(t.text_muted).text_size(t.font_size * 0.8).child("Strzałki: następny plik · Spacja lub Esc: zamknij"));
+            .child(div().text_color(t.text_muted).text_size(t.font_size * 0.8).child(ek_core::tr("Strzałki: następny plik · Spacja lub Esc: zamknij", "Arrows: next file · Space or Esc: close")));
         let width = px((box_px * 1.25).max(420.0));
-        Some(crate::modal::modal("quick-look", 0, width, &t, content))
+        Some(crate::modal::modal("quick-look", 0, width, &t, ek_core::tr("Szybki podgląd", "Quick look"), content))
     }
 
     pub(crate) fn render_side_pane(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -145,7 +145,7 @@ impl Workspace {
         let scale = window.scale_factor();
         let body: AnyElement = match (mode, entries.as_slice()) {
             (SidePane::Preview, [e]) => self.preview_of(e, scale, t, cx),
-            (SidePane::Preview, _) => hint("Zaznacz plik, aby wyświetlić podgląd.", t),
+            (SidePane::Preview, _) => hint(ek_core::tr("Zaznacz plik, aby wyświetlić podgląd.", "Select a file to preview it."), t),
             (_, [e]) => self.details_of(e, scale, t, cx),
             (_, []) => {
                 let n = self.active_view().map_or(0, |v| v.visible.len());
@@ -156,7 +156,7 @@ impl Workspace {
                     .flex_col()
                     .gap(t.sp_half())
                     .child(div().text_size(t.font_size * 1.15).font_weight(FontWeight::MEDIUM).child(name))
-                    .child(muted(format!("Elementy: {n}"), t))
+                    .child(muted(ek_core::trf!("Elementy: {n}", "Items: {n}"), t))
                     .into_any_element()
             }
             (_, many) => {
@@ -165,8 +165,8 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(t.sp_half())
-                    .child(div().text_size(t.font_size * 1.15).font_weight(FontWeight::MEDIUM).child(format!("Zaznaczono elementów: {}", many.len())))
-                    .child(muted(format!("Rozmiar plików: {}", format_size(files)), t))
+                    .child(div().text_size(t.font_size * 1.15).font_weight(FontWeight::MEDIUM).child(ek_core::trf!("Zaznaczono elementów: {}", "Items selected: {}", many.len())))
+                    .child(muted(ek_core::trf!("Rozmiar plików: {}", "Size of files: {}", format_size(files)), t))
                     .into_any_element()
             }
         };
@@ -220,10 +220,10 @@ impl Workspace {
                     .child(muted(kind_label(e).to_string(), t)),
             )
             .child(div().h(px(1.)).bg(t.border))
-            .when(!size.is_empty(), |d| d.child(row("Rozmiar", size)))
-            .when(!modified.is_empty(), |d| d.child(row("Data modyfikacji", modified)))
-            .when(e.readonly, |d| d.child(row("Atrybuty", "Tylko do odczytu".into())))
-            .child(row("Lokalizacja", location))
+            .when(!size.is_empty(), |d| d.child(row(ek_core::tr("Rozmiar", "Size"), size)))
+            .when(!modified.is_empty(), |d| d.child(row(ek_core::tr("Data modyfikacji", "Date modified"), modified)))
+            .when(e.readonly, |d| d.child(row(ek_core::tr("Atrybuty", "Attributes"), ek_core::tr("Tylko do odczytu", "Read-only").into())))
+            .child(row(ek_core::tr("Lokalizacja", "Location"), location))
             .into_any_element()
     }
 
@@ -239,8 +239,8 @@ impl Workspace {
         }
         if !e.is_dir() && preview::is_text_ext(&e.ext) {
             let body = match self.ensure_text(&e.path, cx) {
-                None => muted("Wczytywanie…".into(), t),
-                Some(None) => hint("Tego pliku nie da się pokazać jako tekst.", t),
+                None => muted(ek_core::tr("Wczytywanie…", "Loading…").into(), t),
+                Some(None) => hint(ek_core::tr("Tego pliku nie da się pokazać jako tekst.", "This file cannot be shown as text."), t),
                 Some(Some(text)) => div()
                     .font_family("Consolas")
                     .text_size(t.font_size * 0.85)
@@ -256,7 +256,7 @@ impl Workspace {
             .items_center()
             .gap(t.spacing)
             .child(icons::icon(e, px(72.), t, cx))
-            .child(hint("Brak dostępnego podglądu.", t))
+            .child(hint(ek_core::tr("Brak dostępnego podglądu.", "No preview available."), t))
             .into_any_element()
     }
 }

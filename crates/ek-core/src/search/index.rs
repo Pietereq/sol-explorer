@@ -2,7 +2,7 @@
 //! (parent, name slice, size, date), names in one string. Built by walking the roots
 //! with several threads; saved to disk so the next start can search at once.
 
-use super::Query;
+use super::{Overlay, Query};
 use crate::listing::read_dir_raw;
 use crate::{CancelToken, EntryKind};
 use std::path::{Path, PathBuf};
@@ -50,8 +50,15 @@ fn unpack_time(s: u32) -> Option<SystemTime> {
     (s != 0).then(|| UNIX_EPOCH + Duration::from_secs(EPOCH_2000 + s as u64))
 }
 
+/// What the index would hold for `path` (links are not followed).
+pub(super) fn hit_of(path: &Path) -> Option<Hit> {
+    let m = std::fs::symlink_metadata(crate::long_path(path)).ok()?;
+    let is_dir = m.is_dir();
+    Some(Hit { path: path.to_path_buf(), is_dir, size: if is_dir { 0 } else { m.len() }, modified: m.modified().ok() })
+}
+
 /// Folders not worth descending into (system bookkeeping).
-fn skip_dir(name: &str) -> bool {
+pub(super) fn skip_dir(name: &str) -> bool {
     name.eq_ignore_ascii_case("System Volume Information") || name.eq_ignore_ascii_case("$Recycle.Bin") || name == "proc" && cfg!(unix)
 }
 
@@ -189,11 +196,27 @@ impl NameIndex {
     /// Best matches first (exact name, then names starting with the first word, then
     /// shorter paths), at most `limit`. `scope` keeps only items inside that folder.
     pub fn search(&self, q: &Query, scope: Option<&Path>, limit: usize, now: SystemTime) -> Vec<Hit> {
+        self.search_with(q, scope, limit, now, &Overlay::default())
+    }
+
+    /// [`NameIndex::search`] with the changes since the index was built.
+    pub fn search_with(&self, q: &Query, scope: Option<&Path>, limit: usize, now: SystemTime, overlay: &Overlay) -> Vec<Hit> {
         if q.is_empty() {
             return Vec::new();
         }
         let phrase = q.words.join(" ");
         let first = q.words.first().map(String::as_str).unwrap_or("");
+        let rank = |name: &str, dir: bool| {
+            let low = name.to_lowercase();
+            let stem = if dir { low.as_str() } else { low.rsplit_once('.').map_or(low.as_str(), |(a, _)| a) };
+            if !phrase.is_empty() && (low == phrase || stem == phrase) {
+                0u8
+            } else if !first.is_empty() && low.starts_with(first) {
+                1
+            } else {
+                2
+            }
+        };
         let depth = |mut id: u32| {
             let mut d = 0u16;
             while id != NONE {
@@ -202,35 +225,41 @@ impl NameIndex {
             }
             d
         };
-        let mut found: Vec<(u8, u16, u16, u32)> = Vec::new();
+        let roots: Vec<(usize, &str)> =
+            self.nodes.iter().filter(|n| n.parent == NONE).map(|n| self.name(n)).map(|r| (Path::new(r).components().count(), r)).collect();
+        // (rank, depth, name length, number, from the overlay?)
+        let mut found: Vec<(u8, u16, u16, u32, bool)> = Vec::new();
         for (i, n) in self.nodes.iter().enumerate() {
             if n.parent == NONE {
                 continue;
             }
             let name = self.name(n);
-            if !q.matches(name, n.dir, n.size, unpack_time(n.mtime), now) {
-                continue;
+            if q.matches(name, n.dir, n.size, unpack_time(n.mtime), now) {
+                found.push((rank(name, n.dir), depth(i as u32), n.name_len, i as u32, false));
             }
-            let low = name.to_lowercase();
-            let stem = if n.dir { low.as_str() } else { low.rsplit_once('.').map_or(low.as_str(), |(a, _)| a) };
-            let rank = if !phrase.is_empty() && (low == phrase || stem == phrase) {
-                0
-            } else if !first.is_empty() && low.starts_with(first) {
-                1
-            } else {
-                2
-            };
-            found.push((rank, depth(i as u32), n.name_len, i as u32));
+        }
+        let added: Vec<&Hit> = overlay.added().collect();
+        for (i, h) in added.iter().enumerate() {
+            let name = h.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+            if q.matches(&name, h.is_dir, h.size, h.modified, now) {
+                let base = roots.iter().filter(|(_, r)| h.path.starts_with(r)).map(|(n, _)| *n).max().unwrap_or(1);
+                let d = (h.path.components().count() + 1).saturating_sub(base) as u16;
+                found.push((rank(&name, h.is_dir), d, name.len() as u16, i as u32, true));
+            }
         }
         found.sort_unstable();
         let mut out = Vec::new();
-        for (_, _, _, id) in found {
-            let path = self.path_of(id);
-            if scope.is_some_and(|s| !path.starts_with(s)) {
+        for (_, _, _, id, new) in found {
+            let hit = if new {
+                added[id as usize].clone()
+            } else {
+                let n = &self.nodes[id as usize];
+                Hit { path: self.path_of(id), is_dir: n.dir, size: n.size, modified: unpack_time(n.mtime) }
+            };
+            if scope.is_some_and(|s| !hit.path.starts_with(s)) || (!new && overlay.hides(&hit.path)) {
                 continue;
             }
-            let n = &self.nodes[id as usize];
-            out.push(Hit { path, is_dir: n.dir, size: n.size, modified: unpack_time(n.mtime) });
+            out.push(hit);
             if out.len() >= limit {
                 break;
             }

@@ -1,4 +1,5 @@
 //! Toolbar: configurable buttons, breadcrumb path bar (click to type), filter field.
+use crate::a11y::Accessible;
 use crate::assets::icon;
 use crate::theme::{Tokens, tokens};
 use crate::workspace::Workspace;
@@ -8,18 +9,18 @@ use std::path::{Component, PathBuf};
 
 pub fn glyph(b: B) -> (&'static str, &'static str) {
     match b {
-        B::Back => ("←", "Wstecz"),
-        B::Forward => ("→", "Dalej"),
-        B::Up => ("↑", "Do góry"),
-        B::Refresh => ("⟳", "Odśwież"),
-        B::NewFolder => ("+", "Nowy folder"),
-        B::Cut => ("✂", "Wytnij"),
-        B::Copy => ("⧉", "Kopiuj"),
-        B::Paste => ("📋", "Wklej"),
-        B::Rename => ("✎", "Zmień nazwę"),
-        B::Delete => ("🗑", "Usuń"),
-        B::ToggleHidden => ("◐", "Pokaż ukryte"),
-        B::Settings => ("⚙", "Ustawienia"),
+        B::Back => ("←", ek_core::tr("Wstecz", "Back")),
+        B::Forward => ("→", ek_core::tr("Dalej", "Forward")),
+        B::Up => ("↑", ek_core::tr("Do góry", "Up")),
+        B::Refresh => ("⟳", ek_core::tr("Odśwież", "Refresh")),
+        B::NewFolder => ("+", ek_core::tr("Nowy folder", "New folder")),
+        B::Cut => ("✂", ek_core::tr("Wytnij", "Cut")),
+        B::Copy => ("⧉", ek_core::tr("Kopiuj", "Copy")),
+        B::Paste => ("📋", ek_core::tr("Wklej", "Paste")),
+        B::Rename => ("✎", ek_core::tr("Zmień nazwę", "Rename")),
+        B::Delete => ("🗑", ek_core::tr("Usuń", "Delete")),
+        B::ToggleHidden => ("◐", ek_core::tr("Pokaż ukryte", "Show hidden")),
+        B::Settings => ("⚙", ek_core::tr("Ustawienia", "Settings")),
     }
 }
 
@@ -65,7 +66,7 @@ fn crumbs(dir: &std::path::Path) -> Vec<(String, PathBuf)> {
 }
 
 fn real_crumbs(dir: &std::path::Path) -> Vec<(String, PathBuf)> {
-    let mut out = vec![("Ten komputer".to_string(), PathBuf::new())];
+    let mut out = vec![(ek_core::tr("Ten komputer", "This PC").to_string(), PathBuf::new())];
     let mut acc = PathBuf::new();
     for c in dir.components() {
         acc.push(c.as_os_str());
@@ -100,6 +101,7 @@ impl Workspace {
         let on = b == B::ToggleHidden && self.settings.show_hidden;
         div()
             .id(SharedString::from(format!("tb-{b:?}")))
+            .control(gpui::Role::Button, tip, t)
             .size(px(30.))
             .flex()
             .flex_none()
@@ -165,6 +167,7 @@ impl Workspace {
                     .child(
                         div()
                             .id(SharedString::from(format!("crumb-{i}")))
+                            .control(gpui::Role::Link, label.clone(), t)
                             .px(t.sp_half())
                             .rounded(t.radius / 2.)
                             .cursor_pointer()

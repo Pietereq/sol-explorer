@@ -1,5 +1,6 @@
 //! Shared look for dialogs: dimmed backdrop, raised card, buttons.
 
+use crate::a11y::Accessible;
 use crate::anim;
 use crate::theme::{Elevation, Raised, Tokens};
 use gpui::{AnyElement, Div, ElementId, IntoElement, ParentElement, Pixels, Stateful, Styled, div, prelude::*, px};
@@ -12,8 +13,10 @@ pub enum Btn {
 }
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<gpui::SharedString>, kind: Btn, t: &Tokens) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
+        .control(gpui::Role::Button, label.clone(), t)
         .px(t.spacing * 1.5)
         .py(t.sp_half())
         .rounded(t.radius)
@@ -24,25 +27,29 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<gpui::SharedString>, ki
         .when(kind == Btn::Plain, |d| d.bg(t.hover))
         .when(t.glass, |d| d.border_1().border_color(t.highlight))
         .hover(|s| s.opacity(0.9))
-        .child(label.into())
+        .child(label)
 }
 
 /// Small text button for rows (no background until hovered).
 pub fn link(id: impl Into<ElementId>, label: impl Into<gpui::SharedString>, t: &Tokens) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
+        .control(gpui::Role::Button, label.clone(), t)
         .px_1()
         .rounded(t.radius / 2.)
         .cursor_pointer()
         .text_color(t.text_muted)
         .hover(|s| s.bg(t.hover).text_color(t.text))
-        .child(label.into())
+        .child(label)
 }
 
-/// Card on a dimmed backdrop. `key` restarts the open animation when it changes.
-pub fn modal(name: &'static str, key: u64, width: Pixels, t: &Tokens, body: impl IntoElement) -> AnyElement {
+/// Card on a dimmed backdrop. `key` restarts the open animation when it changes;
+/// `says` is what a screen reader announces.
+pub fn modal(name: &'static str, key: u64, width: Pixels, t: &Tokens, says: impl Into<gpui::SharedString>, body: impl IntoElement) -> AnyElement {
     let card = div()
         .id(gpui::SharedString::from(format!("{name}-card")))
+        .says(gpui::Role::Dialog, says)
         .w(width)
         .max_h(gpui::relative(0.85))
         .overflow_y_scroll()

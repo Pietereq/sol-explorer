@@ -81,7 +81,7 @@ pub struct TextInput {
 impl TextInput {
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true).tab_index(0),
             content: "".into(),
             placeholder: placeholder.into(),
             selected_range: 0..0,
@@ -92,6 +92,12 @@ impl TextInput {
             is_selecting: false,
             masked: false,
         }
+    }
+
+    /// The hint follows the interface language.
+    pub fn set_placeholder(&mut self, text: &'static str, cx: &mut Context<Self>) {
+        self.placeholder = text.into();
+        cx.notify();
     }
 
     pub fn masked(mut self) -> Self {
@@ -730,6 +736,10 @@ impl Element for TextElement {
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .id("text-input")
+            .role(if self.masked { gpui::Role::PasswordInput } else { gpui::Role::TextInput })
+            .aria_label(self.placeholder.clone())
+            .when(!self.masked, |d| d.aria_value(self.content.clone()))
             .flex()
             .key_context("TextInput")
             .track_focus(&self.focus_handle(cx))

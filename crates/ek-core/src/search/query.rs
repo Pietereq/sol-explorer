@@ -84,8 +84,8 @@ impl Query {
                     "data" | "dm" | "date" => q.within = Some(parse_within(v)?),
                     "typ" | "type" => {
                         q.kind = Some(match v {
-                            "folder" | "foldery" | "katalog" => KindFilter::Folders,
-                            "plik" | "pliki" | "file" => KindFilter::Files,
+                            "folder" | "folders" | "foldery" | "katalog" => KindFilter::Folders,
+                            "plik" | "pliki" | "file" | "files" => KindFilter::Files,
                             _ => return None,
                         })
                     }

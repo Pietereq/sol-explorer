@@ -20,7 +20,7 @@ pub fn start(on_open: impl Fn() + Send + 'static) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = on_open;
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
 }
 
@@ -76,7 +76,7 @@ mod imp {
         let hmod = unsafe { GetModuleHandleW(None) }.ok().map(|m| HINSTANCE(m.0));
         let mut hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), hmod, 0) }.ok();
         if hook.is_none() {
-            eprintln!("Eksplorator: nie można założyć haka klawiatury dla Win+E");
+            ek_core::log::write("Win+E: the keyboard hook could not be installed");
         }
         unsafe { SetTimer(None, 0, REFRESH_MS, None) };
         let mut msg = MSG::default();

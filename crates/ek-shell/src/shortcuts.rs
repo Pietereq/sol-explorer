@@ -28,8 +28,14 @@ pub fn create_shortcut(place: ShortcutPlace, exe: &Path) -> Result<PathBuf, Stri
     #[cfg(not(windows))]
     {
         let _ = (place, exe);
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
+}
+
+/// Writes the shortcut file `lnk`, pointing at `target` (a file or folder).
+#[cfg(windows)]
+pub(crate) fn link_to(target: &Path, lnk: &Path) -> Result<(), String> {
+    win::save(target, lnk, None)
 }
 
 #[cfg(windows)]
@@ -42,7 +48,7 @@ mod win {
     use windows::Win32::UI::Shell::{IShellLinkW, SHGetKnownFolderPath, ShellLink, FOLDERID_Desktop, FOLDERID_Programs, KF_FLAG_DEFAULT};
 
     fn known_folder(id: &GUID) -> Result<PathBuf, String> {
-        let p = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.map_err(|e| format!("Nie znaleziono folderu: {}", win_err(&e)))?;
+        let p = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.map_err(|e| ek_core::trf!("Nie znaleziono folderu: {}", "Folder not found: {}", win_err(&e)))?;
         let path = PathBuf::from(std::ffi::OsString::from_wide(unsafe { p.as_wide() }));
         unsafe { CoTaskMemFree(Some(p.as_ptr() as *const _)) };
         Ok(path)
@@ -55,21 +61,29 @@ mod win {
             ShortcutPlace::StartMenu => &FOLDERID_Programs,
         })?;
         let lnk = shortcut_path(&dir);
-        let fail = |e: windows::core::Error| format!("Nie można utworzyć skrótu „{}”: {}", lnk.display(), win_err(&e));
+        save(exe, &lnk, Some(ek_core::tr("Lekki, szybki eksplorator plików", "A light, fast file explorer")))?;
+        Ok(lnk)
+    }
+
+    /// `about`: for a program's own shortcut, which also carries its icon.
+    pub(super) fn save(target: &Path, lnk: &Path, about: Option<&str>) -> Result<(), String> {
+        ensure_com(true);
+        let fail = |e: windows::core::Error| ek_core::trf!("Nie można utworzyć skrótu „{}”: {}", "Cannot create the shortcut “{}”: {}", lnk.display(), win_err(&e));
         let link: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }.map_err(fail)?;
-        let exe_w = wide_shell(exe);
-        let work = exe.parent().map(wide_shell).unwrap_or_else(|| vec![0]);
-        let desc: Vec<u16> = "Lekki, szybki eksplorator plików".encode_utf16().chain(std::iter::once(0)).collect();
+        let target_w = wide_shell(target);
+        let work = target.parent().map(wide_shell).unwrap_or_else(|| vec![0]);
         unsafe {
-            link.SetPath(PCWSTR(exe_w.as_ptr())).map_err(fail)?;
+            link.SetPath(PCWSTR(target_w.as_ptr())).map_err(fail)?;
             link.SetWorkingDirectory(PCWSTR(work.as_ptr())).map_err(fail)?;
-            link.SetIconLocation(PCWSTR(exe_w.as_ptr()), 0).map_err(fail)?;
-            link.SetDescription(PCWSTR(desc.as_ptr())).map_err(fail)?;
+            if let Some(about) = about {
+                let desc: Vec<u16> = about.encode_utf16().chain(std::iter::once(0)).collect();
+                link.SetIconLocation(PCWSTR(target_w.as_ptr()), 0).map_err(fail)?;
+                link.SetDescription(PCWSTR(desc.as_ptr())).map_err(fail)?;
+            }
         }
         let file: IPersistFile = link.cast().map_err(fail)?;
-        let lnk_w = wide_shell(&lnk);
-        unsafe { file.Save(PCWSTR(lnk_w.as_ptr()), true) }.map_err(fail)?;
-        Ok(lnk)
+        let lnk_w = wide_shell(lnk);
+        unsafe { file.Save(PCWSTR(lnk_w.as_ptr()), true) }.map_err(fail)
     }
 }
 

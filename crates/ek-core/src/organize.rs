@@ -4,18 +4,18 @@
 use crate::{Entry, EntryKind};
 use std::path::{Path, PathBuf};
 
-const KINDS: &[(&str, &[&str])] = &[
-    ("Obrazy", &["jpg", "jpeg", "png", "gif", "bmp", "webp", "svg", "heic", "avif", "tif", "tiff", "ico", "psd"]),
-    ("Wideo", &["mp4", "mkv", "mov", "avi", "webm", "wmv", "m4v", "flv"]),
-    ("Muzyka", &["mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "opus"]),
-    ("Dokumenty", &["pdf", "doc", "docx", "odt", "rtf", "txt", "md", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp", "epub"]),
-    ("Archiwa", &["zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst", "tgz", "iso"]),
-    ("Instalatory", &["exe", "msi", "msix", "appx", "apk"]),
+const KINDS: &[((&str, &str), &[&str])] = &[
+    (("Obrazy", "Pictures"), &["jpg", "jpeg", "png", "gif", "bmp", "webp", "svg", "heic", "avif", "tif", "tiff", "ico", "psd"]),
+    (("Wideo", "Videos"), &["mp4", "mkv", "mov", "avi", "webm", "wmv", "m4v", "flv"]),
+    (("Muzyka", "Music"), &["mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "opus"]),
+    (("Dokumenty", "Documents"), &["pdf", "doc", "docx", "odt", "rtf", "txt", "md", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp", "epub"]),
+    (("Archiwa", "Archives"), &["zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst", "tgz", "iso"]),
+    (("Instalatory", "Installers"), &["exe", "msi", "msix", "appx", "apk"]),
 ];
 
 /// The subfolder a file of this extension belongs in.
 pub fn folder_for(ext: &str) -> Option<&'static str> {
-    KINDS.iter().find(|(_, exts)| exts.contains(&ext)).map(|(name, _)| *name)
+    KINDS.iter().find(|(_, exts)| exts.contains(&ext)).map(|((pl, en), _)| crate::tr(pl, en))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,7 +45,7 @@ pub fn apply(dir: &Path, plan: &[Move]) -> (Vec<(PathBuf, PathBuf)>, Vec<String>
         });
         match result {
             Ok(target) => done.push((m.file.clone(), target)),
-            Err(e) => errors.push(format!("Nie przeniesiono „{}”: {e}", name.to_string_lossy())),
+            Err(e) => errors.push(crate::trf!("Nie przeniesiono „{}”: {e}", "Not moved “{}”: {e}", name.to_string_lossy())),
         }
     }
     (done, errors)

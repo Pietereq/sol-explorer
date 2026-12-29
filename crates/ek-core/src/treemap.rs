@@ -61,7 +61,7 @@ pub fn scan(dir: &Path, name: String, cancel: &CancelToken, files_seen: &AtomicU
         children.push(scan(&dir.join(&d), d.to_string_lossy().into_owned(), cancel, files_seen));
     }
     if rest > 0 {
-        children.push(Node { name: format!("Małe pliki ({rest_n})"), size: rest, rest: true, ..Node::default() });
+        children.push(Node { name: crate::trf!("Małe pliki ({rest_n})", "Small files ({rest_n})"), size: rest, rest: true, ..Node::default() });
     }
     Node::dir(name, children)
 }

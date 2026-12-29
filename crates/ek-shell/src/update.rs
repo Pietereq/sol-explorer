@@ -5,8 +5,19 @@
 use std::path::Path;
 use std::process::Command;
 
+/// The system's own curl by its full path: a bare name would first match a file
+/// lying next to this program (say, in Downloads).
+fn curl_path() -> std::path::PathBuf {
+    if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        Path::new(&root).join("System32").join("curl.exe")
+    } else {
+        "curl".into()
+    }
+}
+
 fn curl() -> Command {
-    let mut c = Command::new("curl");
+    let mut c = Command::new(curl_path());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -18,12 +29,12 @@ fn curl() -> Command {
 }
 
 fn run(mut c: Command) -> Result<Vec<u8>, String> {
-    let out = c.output().map_err(|e| format!("Nie można uruchomić curl: {e}"))?;
+    let out = c.output().map_err(|e| ek_core::trf!("Nie można uruchomić curl: {e}", "Cannot run curl: {e}"))?;
     if out.status.success() {
         Ok(out.stdout)
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(if err.is_empty() { "Brak połączenia z GitHubem".into() } else { err })
+        Err(if err.is_empty() { ek_core::tr("Brak połączenia z GitHubem", "No connection to GitHub").into() } else { err })
     }
 }
 
@@ -50,7 +61,16 @@ pub fn run_installer(installer: &Path) -> Result<(), String> {
         .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"])
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Nie można uruchomić instalatora: {e}"))
+        .map_err(|e| ek_core::trf!("Nie można uruchomić instalatora: {e}", "Cannot start the installer: {e}"))
+}
+
+#[cfg(all(test, windows))]
+mod win_tests {
+    #[test]
+    fn curl_is_the_one_in_the_system_folder() {
+        let p = super::curl_path();
+        assert!(p.is_absolute() && p.exists(), "{p:?}");
+    }
 }
 
 #[cfg(all(test, unix))]

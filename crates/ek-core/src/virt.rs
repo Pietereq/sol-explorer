@@ -67,9 +67,9 @@ impl Virtual {
         };
         match self {
             Virtual::Tag(c) => format!("Tag: {}", c.label()),
-            Virtual::Search(q, _) => format!("Szukaj: {q}"),
-            Virtual::Duplicates(d) => format!("Duplikaty: {}", leaf(d)),
-            Virtual::Compare(a, b) => format!("Porównanie: {} ↔ {}", leaf(a), leaf(b)),
+            Virtual::Search(q, _) => crate::trf!("Szukaj: {q}", "Search: {q}"),
+            Virtual::Duplicates(d) => crate::trf!("Duplikaty: {}", "Duplicates: {}", leaf(d)),
+            Virtual::Compare(a, b) => crate::trf!("Porównanie: {} ↔ {}", "Comparison: {} ↔ {}", leaf(a), leaf(b)),
             Virtual::Archive(f, inner) => {
                 let mut out = leaf(f);
                 for part in inner.split('/').filter(|p| !p.is_empty()) {

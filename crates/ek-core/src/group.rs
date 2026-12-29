@@ -13,29 +13,31 @@ pub enum Row {
     Item(usize),
 }
 
-/// Date buckets, newest first, worded like Windows Explorer (Polish).
-pub const DATE_BUCKETS: [&str; 8] = [
-    "Dzisiaj",
-    "Wczoraj",
-    "Wcześniej w tym tygodniu",
-    "W ubiegłym tygodniu",
-    "Wcześniej w tym miesiącu",
-    "W ubiegłym miesiącu",
-    "Wcześniej w tym roku",
-    "Dawno temu",
+/// Date buckets, newest first, worded like Windows Explorer: Polish and English.
+pub const DATE_BUCKETS: [(&str, &str); 8] = [
+    ("Dzisiaj", "Today"),
+    ("Wczoraj", "Yesterday"),
+    ("Wcześniej w tym tygodniu", "Earlier this week"),
+    ("W ubiegłym tygodniu", "Last week"),
+    ("Wcześniej w tym miesiącu", "Earlier this month"),
+    ("W ubiegłym miesiącu", "Last month"),
+    ("Wcześniej w tym roku", "Earlier this year"),
+    ("Dawno temu", "A long time ago"),
 ];
 
 /// Header of the folders group when grouping by type.
-pub const FOLDERS: &str = "Foldery";
+pub fn folders_label() -> &'static str {
+    crate::tr("Foldery", "Folders")
+}
 
 /// Type label shown in the "Typ" column and used for grouping by type.
 pub fn kind_label(e: &Entry) -> String {
     if e.is_dir() {
-        "Folder plików".into()
+        crate::tr("Folder plików", "File folder").into()
     } else if e.ext.is_empty() {
-        "Plik".into()
+        crate::tr("Plik", "File").into()
     } else {
-        format!("Plik {}", e.ext.to_uppercase())
+        crate::trf!("Plik {}", "{} file", e.ext.to_uppercase())
     }
 }
 
@@ -119,7 +121,7 @@ pub fn group_rows(
                 let Some(e) = entries.get(i) else { continue };
                 b[date_bucket(e.modified, now, utc_offset_secs)].push(pos);
             }
-            DATE_BUCKETS.iter().map(|s| s.to_string()).zip(b).collect()
+            DATE_BUCKETS.iter().map(|&(pl, en)| crate::tr(pl, en).to_string()).zip(b).collect()
         }
         GroupBy::Kind => {
             let mut folders = Vec::new();
@@ -132,7 +134,7 @@ pub fn group_rows(
                     by.entry(kind_label(e)).or_default().push(pos);
                 }
             }
-            let mut v = vec![(FOLDERS.to_string(), folders)];
+            let mut v = vec![(folders_label().to_string(), folders)];
             let mut rest: Vec<(String, Vec<usize>)> = by.into_iter().collect();
             rest.sort_by(|a, b| crate::natural_cmp(&a.0, &b.0));
             v.extend(rest);
@@ -170,7 +172,7 @@ mod tests {
         Some(now() - Duration::from_secs(days_ago * DAY) + Duration::from_secs(hours * 3600) - Duration::from_secs(10 * 3600))
     }
     fn label(b: usize) -> &'static str {
-        DATE_BUCKETS[b]
+        DATE_BUCKETS[b].0
     }
 
     #[test]

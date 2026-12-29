@@ -20,10 +20,10 @@ impl CaseMode {
     pub const ALL: [CaseMode; 4] = [CaseMode::Keep, CaseMode::Lower, CaseMode::Upper, CaseMode::Title];
     pub fn label(self) -> &'static str {
         match self {
-            CaseMode::Keep => "Bez zmian",
-            CaseMode::Lower => "małe litery",
-            CaseMode::Upper => "WIELKIE LITERY",
-            CaseMode::Title => "Jak W Tytule",
+            CaseMode::Keep => crate::tr("Bez zmian", "Unchanged"),
+            CaseMode::Lower => crate::tr("małe litery", "lower case"),
+            CaseMode::Upper => crate::tr("WIELKIE LITERY", "UPPER CASE"),
+            CaseMode::Title => crate::tr("Jak W Tytule", "Title Case"),
         }
     }
 }
@@ -101,9 +101,9 @@ pub fn plan(items: &[RenameItem], rule: &RenameRule, others: &HashSet<String>, u
         let Ok(n) = &p.new_name else { continue };
         let lower = n.to_lowercase();
         if count[&lower] > 1 {
-            p.new_name = Err("Ta nazwa powtarza się".into());
+            p.new_name = Err(crate::tr("Ta nazwa powtarza się", "This name is repeated").into());
         } else if others.contains(&lower) {
-            p.new_name = Err("Plik o tej nazwie już istnieje".into());
+            p.new_name = Err(crate::tr("Plik o tej nazwie już istnieje", "A file with this name already exists").into());
         }
     }
     out
@@ -117,7 +117,7 @@ fn split_ext(name: &str, is_dir: bool) -> (&str, Option<&str>) {
 }
 
 fn new_name(it: &RenameItem, i: usize, rule: &RenameRule, utc_offset_secs: i32) -> Result<String, String> {
-    let old = it.path.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or("Brak nazwy")?;
+    let old = it.path.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or(crate::tr("Brak nazwy", "No name"))?;
     let (stem, ext) = split_ext(&old, it.is_dir);
     let base = if rule.template.is_empty() {
         stem.to_string()
@@ -228,7 +228,7 @@ fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     // A change of letter case only "finds" the item itself on Windows.
     let same_item = cfg!(windows) && low(from) == low(to);
     if !same_item && std::fs::symlink_metadata(to).is_ok() {
-        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "element o nowej nazwie już istnieje"));
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, crate::tr("element o nowej nazwie już istnieje", "an item with the new name already exists")));
     }
     std::fs::rename(from, to)
 }
@@ -239,10 +239,10 @@ pub fn run_steps(steps: &[(PathBuf, PathBuf)]) -> Result<(), Vec<String>> {
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     for (i, (from, to)) in steps.iter().enumerate() {
         let Err(e) = rename_no_replace(from, to) else { continue };
-        let mut errors = vec![format!("Nie można zmienić nazwy „{}”: {e}. Żadnej nazwy nie zmieniono.", name(from))];
+        let mut errors = vec![crate::trf!("Nie można zmienić nazwy „{}”: {e}. Żadnej nazwy nie zmieniono.", "Cannot rename “{}”: {e}. No name was changed.", name(from))];
         for (from, to) in steps[..i].iter().rev() {
             if let Err(e) = rename_no_replace(to, from) {
-                errors.push(format!("Nie można przywrócić nazwy „{}” (teraz „{}”): {e}", name(from), name(to)));
+                errors.push(crate::trf!("Nie można przywrócić nazwy „{}” (teraz „{}”): {e}", "Cannot restore the name “{}” (now “{}”): {e}", name(from), name(to)));
             }
         }
         return Err(errors);

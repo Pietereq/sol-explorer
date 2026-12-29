@@ -40,7 +40,7 @@ impl Drop for DiskMap {
 impl Workspace {
     pub fn open_disk_map(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         if dir.as_os_str().is_empty() || ek_core::virt::is_virtual(&dir) {
-            return self.warn("Mapa rozmiarów działa dla folderów i dysków. Wejdź najpierw do któregoś.", cx);
+            return self.warn(ek_core::tr("Mapa rozmiarów działa dla folderów i dysków. Wejdź najpierw do któregoś.", "The size map works for folders and drives. Open one first."), cx);
         }
         let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dir.to_string_lossy().into_owned());
         let files = Arc::new(AtomicUsize::new(0));
@@ -70,7 +70,7 @@ impl Workspace {
                     }
                 });
                 if rest > 0 {
-                    let _ = tx.unbounded_send(Node { name: format!("Małe pliki ({rest_n})"), size: rest, rest: true, ..Node::default() });
+                    let _ = tx.unbounded_send(Node { name: ek_core::trf!("Małe pliki ({rest_n})", "Small files ({rest_n})"), size: rest, rest: true, ..Node::default() });
                 }
                 // A few folders at a time: one huge folder must not hold back the rest.
                 let next = AtomicUsize::new(0);
@@ -160,6 +160,8 @@ impl Workspace {
             map = map.child(
                 div()
                     .id(("tm", i))
+                    .role(gpui::Role::Button)
+                    .aria_label(info.clone())
                     .absolute()
                     .left(px(r.x))
                     .top(px(r.y))
@@ -209,11 +211,11 @@ impl Workspace {
         }
 
         let status = if m.scanning {
-            format!("Liczę… {} plików", crate::search_ui::group_digits(m.files.load(Ordering::Relaxed)))
+            ek_core::trf!("Liczę… {} plików", "Counting… {} files", crate::search_ui::group_digits(m.files.load(Ordering::Relaxed)))
         } else if blocks.is_empty() {
-            "Ten folder nic nie zajmuje (albo brak dostępu).".to_string()
+            ek_core::tr("Ten folder nic nie zajmuje (albo brak dostępu).", "This folder takes up no space (or access is denied).").to_string()
         } else {
-            "Kliknij folder, żeby wejść. Prawy przycisk pokazuje element na liście.".to_string()
+            ek_core::tr("Kliknij folder, żeby wejść. Prawy przycisk pokazuje element na liście.", "Click a folder to go in. Right-click shows the item in the list.").to_string()
         };
         let can_up = !m.path.is_empty();
         let open_dir = dir.clone();
@@ -243,7 +245,7 @@ impl Workspace {
                             .child(format!("{} — {}", dir.to_string_lossy(), format_size(shown.size))),
                     )
                     .when(can_up, |d| {
-                        d.child(button("tm-up", "W górę", Btn::Plain, &t).on_click(cx.listener(|ws, _, _, cx| {
+                        d.child(button("tm-up", ek_core::tr("W górę", "Up"), Btn::Plain, &t).on_click(cx.listener(|ws, _, _, cx| {
                             if let Some(m) = ws.disk_map.as_mut() {
                                 m.path.pop();
                                 m.hover = None;
@@ -251,11 +253,11 @@ impl Workspace {
                             }
                         })))
                     })
-                    .child(button("tm-open", "Otwórz folder", Btn::Plain, &t).on_click(cx.listener(move |ws, _, _, cx| {
+                    .child(button("tm-open", ek_core::tr("Otwórz folder", "Open folder"), Btn::Plain, &t).on_click(cx.listener(move |ws, _, _, cx| {
                         ws.close_disk_map(cx);
                         ws.navigate(open_dir.clone(), cx);
                     })))
-                    .child(button("tm-close", "Zamknij", Btn::Primary, &t).on_click(cx.listener(|ws, _, _, cx| ws.close_disk_map(cx)))),
+                    .child(button("tm-close", ek_core::tr("Zamknij", "Close"), Btn::Primary, &t).on_click(cx.listener(|ws, _, _, cx| ws.close_disk_map(cx)))),
             )
             .child(map)
             .child(div().w(px(w)).truncate().text_color(t.text_muted).child(m.hover.clone().unwrap_or(status)));

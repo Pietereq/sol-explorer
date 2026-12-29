@@ -14,14 +14,14 @@ pub enum NameError {
 impl fmt::Display for NameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            NameError::Empty => f.write_str("Nazwa nie może być pusta"),
+            NameError::Empty => f.write_str(crate::tr("Nazwa nie może być pusta", "The name cannot be empty")),
             NameError::InvalidChar(c) if (*c as u32) < 0x20 => {
-                f.write_str("Nazwa nie może zawierać znaków sterujących")
+                f.write_str(crate::tr("Nazwa nie może zawierać znaków sterujących", "The name cannot contain control characters"))
             }
-            NameError::InvalidChar(c) => write!(f, "Nazwa nie może zawierać znaku „{c}”"),
-            NameError::Reserved => f.write_str("Ta nazwa jest zarezerwowana przez system Windows"),
-            NameError::TrailingDotOrSpace => f.write_str("Nazwa nie może kończyć się kropką ani spacją"),
-            NameError::TooLong => write!(f, "Nazwa jest za długa (maks. {MAX_UTF16} znaków)"),
+            NameError::InvalidChar(c) => f.write_str(&crate::trf!("Nazwa nie może zawierać znaku „{c}”", "The name cannot contain “{c}”")),
+            NameError::Reserved => f.write_str(crate::tr("Ta nazwa jest zarezerwowana przez system Windows", "This name is reserved by Windows")),
+            NameError::TrailingDotOrSpace => f.write_str(crate::tr("Nazwa nie może kończyć się kropką ani spacją", "The name cannot end with a dot or a space")),
+            NameError::TooLong => f.write_str(&crate::trf!("Nazwa jest za długa (maks. {MAX_UTF16} znaków)", "The name is too long (at most {MAX_UTF16} characters)")),
         }
     }
 }

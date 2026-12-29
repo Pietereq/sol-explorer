@@ -39,13 +39,14 @@ pub enum Action {
     MoveToOther,
     GlobalSearch,
     Undo,
+    Redo,
     CopyPath,
     OpenTerminal,
     DiskMap,
 }
 
 impl Action {
-    pub const ALL: [Action; 31] = [
+    pub const ALL: [Action; 32] = [
         Action::Copy,
         Action::Cut,
         Action::Paste,
@@ -74,6 +75,7 @@ impl Action {
         Action::MoveToOther,
         Action::GlobalSearch,
         Action::Undo,
+        Action::Redo,
         Action::CopyPath,
         Action::OpenTerminal,
         Action::DiskMap,
@@ -110,6 +112,7 @@ impl Action {
             Action::MoveToOther => "move_to_other",
             Action::GlobalSearch => "global_search",
             Action::Undo => "undo",
+            Action::Redo => "redo",
             Action::CopyPath => "copy_path",
             Action::OpenTerminal => "open_terminal",
             Action::DiskMap => "disk_map",
@@ -131,7 +134,7 @@ impl Default for Keymap {
     /// Windows Explorer's shortcuts, plus `ctrl-,` for settings and `ctrl-shift-s` for sizes.
     fn default() -> Self {
         use Action::*;
-        let pairs: [(&str, Action); 34] = [
+        let pairs: [(&str, Action); 36] = [
             ("ctrl-c", Copy),
             ("ctrl-x", Cut),
             ("ctrl-v", Paste),
@@ -163,6 +166,8 @@ impl Default for Keymap {
             ("shift-f6", MoveToOther),
             ("ctrl-shift-f", GlobalSearch),
             ("ctrl-z", Undo),
+            ("ctrl-y", Redo),
+            ("ctrl-shift-z", Redo),
             ("ctrl-shift-c", CopyPath),
             ("ctrl-shift-o", OpenTerminal),
             ("ctrl-shift-m", DiskMap),

@@ -144,7 +144,7 @@ pub fn start_drag(hwnd: isize, paths: &[PathBuf]) -> DropResult {
     #[cfg(not(windows))]
     {
         let _ = (hwnd, paths);
-        DropResult::Failed(crate::UNSUPPORTED.into())
+        DropResult::Failed(crate::unsupported().into())
     }
 }
 
@@ -168,7 +168,7 @@ pub fn register_drop_target(
     #[cfg(not(windows))]
     {
         let _ = (hwnd, on_drop, on_hover);
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
 }
 
@@ -220,14 +220,14 @@ mod win {
         };
         let data: IDataObject = match unsafe { items.BindToHandler(None, &BHID_DataObject) } {
             Ok(d) => d,
-            Err(e) => return DropResult::Failed(format!("Nie można rozpocząć przeciągania: {}", win_err(&e))),
+            Err(e) => return DropResult::Failed(ek_core::trf!("Nie można rozpocząć przeciągania: {}", "Cannot start dragging: {}", win_err(&e))),
         };
         let source: IDropSource = DropSource.into();
         let allowed = DROPEFFECT(BITS_COPY | BITS_MOVE | BITS_LINK);
         match unsafe { SHDoDragDrop(Some(HWND(hwnd as *mut _)), &data, &source, allowed) } {
             Ok(eff) if eff.0 & (BITS_COPY | BITS_MOVE | BITS_LINK) != 0 => DropResult::Dropped(DropEffect::from_bits(eff.0)),
             Ok(_) => DropResult::Cancelled,
-            Err(e) => DropResult::Failed(format!("Przeciąganie nie powiodło się: {}", win_err(&e))),
+            Err(e) => DropResult::Failed(ek_core::trf!("Przeciąganie nie powiodło się: {}", "Dragging failed: {}", win_err(&e))),
         }
     }
 
@@ -363,7 +363,7 @@ mod win {
             Ok(()) => Ok(()),
             Err(e) => {
                 HANDLERS.with(|h| h.borrow_mut().remove(&id));
-                Err(format!("Nie można włączyć upuszczania plików (czy wywołano OleInitialize?): {}", win_err(&e)))
+                Err(ek_core::trf!("Nie można włączyć upuszczania plików (czy wywołano OleInitialize?): {}", "Cannot turn on dropping files (was OleInitialize called?): {}", win_err(&e)))
             }
         }
     }

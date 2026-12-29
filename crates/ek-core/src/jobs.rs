@@ -3,10 +3,11 @@
 //! run in parallel. The UI only sees `JobEvent`s.
 use crate::cancel::CancelToken;
 use crate::names::{unique_name, validate_name};
+use crate::undo::{Step, steps_for};
 use crossbeam_channel::{Receiver, Sender};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,12 @@ pub enum OpKind {
     /// Remove these folders, deepest first, but only the ones that are empty (never
     /// recursive; best effort). Cleans up after a merged move.
     RemoveEmptyDirs,
+    /// Copy or move over items of the same name in `dest`. The new item is made
+    /// ready next to the old one first; only then does the old one go to the
+    /// Recycle Bin, so a failure or cancel leaves the old item in place.
+    Replace { moving: bool },
+    /// Put a `.lnk` shortcut to each source into `dest`.
+    Shortcut,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,8 +41,9 @@ pub struct Op {
 pub enum JobEvent {
     Started { id: u64, total_bytes: Option<u64> },
     Progress { id: u64, done_bytes: u64, current: PathBuf },
-    Finished { id: u64, affected_dirs: Vec<PathBuf> },
-    Failed { id: u64, error: String, affected_dirs: Vec<PathBuf> },
+    /// `issues`: what was left out and why (the job as a whole still succeeded).
+    Finished { id: u64, affected_dirs: Vec<PathBuf>, issues: Vec<String> },
+    Failed { id: u64, error: String, affected_dirs: Vec<PathBuf>, issues: Vec<String> },
     Cancelled { id: u64 },
 }
 
@@ -49,7 +57,13 @@ pub trait FileOpBackend: Send + Sync {
     /// the worker thread before `run`. Default: walks the sources of a copy.
     fn estimate(&self, op: &Op, cancel: &CancelToken) -> Option<u64> {
         match op.kind {
-            OpKind::Copy => Some(op.sources.iter().map(|s| tree_size(s, cancel)).sum()),
+            OpKind::Copy | OpKind::Replace { moving: false } => Some(op.sources.iter().map(|s| tree_size(s, cancel)).sum()),
+            // A move within one volume copies nothing.
+            OpKind::Replace { moving: true } => {
+                let to = op.dest.as_deref().map(volume_key);
+                let other = |s: &&PathBuf| Some(volume_key(s)) != to;
+                Some(op.sources.iter().filter(other).map(|s| tree_size(s, cancel)).sum())
+            }
             _ => None,
         }
     }
@@ -60,8 +74,8 @@ pub trait FileOpBackend: Send + Sync {
 pub fn affected_dirs(op: &Op) -> Vec<PathBuf> {
     let parents = || op.sources.iter().filter_map(|s| s.parent()).map(Path::to_path_buf);
     let mut v: Vec<PathBuf> = match op.kind {
-        OpKind::Copy | OpKind::NewFolder { .. } => op.dest.iter().cloned().collect(),
-        OpKind::Move => parents().chain(op.dest.iter().cloned()).collect(),
+        OpKind::Copy | OpKind::NewFolder { .. } | OpKind::Shortcut | OpKind::Replace { moving: false } => op.dest.iter().cloned().collect(),
+        OpKind::Move | OpKind::Replace { moving: true } => parents().chain(op.dest.iter().cloned()).collect(),
         OpKind::Recycle | OpKind::DeletePermanent | OpKind::Rename { .. } | OpKind::RemoveEmptyDirs => parents().collect(),
     };
     let mut seen = std::collections::HashSet::new();
@@ -69,10 +83,14 @@ pub fn affected_dirs(op: &Op) -> Vec<PathBuf> {
     v
 }
 
-const CANCELLED: &str = "Anulowano";
+fn cancelled() -> String {
+    crate::tr("Anulowano", "Cancelled").into()
+}
 
 thread_local! {
     static RESULTS: std::cell::RefCell<Vec<(PathBuf, PathBuf)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static STEPS: std::cell::RefCell<Vec<Step>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ISSUES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// A backend reports where each source ended up (for undo); called on the thread
@@ -86,18 +104,190 @@ pub fn take_results() -> Vec<(PathBuf, PathBuf)> {
     RESULTS.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
-/// Move a file or tree to the free name `to`, copying when it is on another volume.
-pub(crate) fn move_any(from: &Path, to: &Path) -> Result<(), String> {
-    match std::fs::rename(from, to) {
-        Ok(()) => Ok(()),
-        Err(e) if is_cross_device(&e) => {
-            let mut buf = vec![0u8; CHUNK];
-            copy_into_place(from, to, &CancelToken::new(), &mut |_, _| {}, &mut buf)?;
-            remove_any(from).map_err(|e| io_msg("Skopiowano, ale nie można usunąć", from, e))
+/// One item an operation could not deal with (for the report after the job).
+pub fn record_issue(text: String) {
+    ISSUES.with(|r| r.borrow_mut().push(text));
+}
+
+pub fn take_issues() -> Vec<String> {
+    ISSUES.with(|r| std::mem::take(&mut *r.borrow_mut()))
+}
+
+/// Undo steps for an operation of this `kind` that just ran on this thread.
+pub fn take_steps(kind: &OpKind) -> Vec<Step> {
+    let mut steps = STEPS.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    steps.extend(steps_for(kind, &take_results()));
+    steps
+}
+
+/// "Check copies": every copied file is read back and compared with the original.
+static VERIFY: AtomicBool = AtomicBool::new(false);
+
+pub fn set_verify(on: bool) {
+    VERIFY.store(on, AtomicOrdering::Relaxed);
+}
+
+pub fn verify_on() -> bool {
+    VERIFY.load(AtomicOrdering::Relaxed)
+}
+
+/// Rename that never replaces an existing item, not even one that appeared a moment ago.
+pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
+        let (a, b) = (wide(from), wide(to));
+        unsafe { MoveFileExW(windows::core::PCWSTR(a.as_ptr()), windows::core::PCWSTR(b.as_ptr()), MOVE_FILE_FLAGS(0)) }.map_err(os_error)
+    }
+    #[cfg(not(windows))]
+    {
+        if std::fs::symlink_metadata(to).is_ok() && !same_file(from, to, "", "") {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
         }
-        Err(e) => Err(io_msg("Nie można przenieść", from, e)),
+        std::fs::rename(from, to)
     }
 }
+
+#[cfg(windows)]
+fn wide(p: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    crate::long_path(p).as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// The plain Win32 code inside an HRESULT, so `std::io` words the message.
+#[cfg(windows)]
+fn os_error(e: windows::core::Error) -> std::io::Error {
+    std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF)
+}
+
+/// Move a file or tree to the free name `to`, copying when it is on another volume.
+pub(crate) fn move_any(from: &Path, to: &Path) -> Result<(), String> {
+    move_with(from, to, &CancelToken::new(), &mut |_, _| {})
+}
+
+fn move_with(from: &Path, to: &Path, cancel: &CancelToken, progress: &mut dyn FnMut(u64, &Path)) -> Result<(), String> {
+    match rename_new(from, to) {
+        Ok(()) => {
+            progress(0, from);
+            Ok(())
+        }
+        Err(e) if is_cross_device(&e) => {
+            copy_into_place(from, to, cancel, progress)?;
+            remove_any(from).map_err(|e| io_msg(crate::tr("Skopiowano, ale nie można usunąć oryginału", "Copied, but the original could not be removed"), from, e))
+        }
+        Err(e) => Err(io_msg(crate::tr("Nie można przenieść", "Could not move"), from, e)),
+    }
+}
+
+/// Do `f` for every source; one that fails does not stop the others.
+fn each(op: &Op, cancel: &CancelToken, mut f: impl FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
+    let mut first = None;
+    for src in &op.sources {
+        check(cancel)?;
+        if let Err(e) = f(src) {
+            if cancel.is_cancelled() {
+                return Err(e);
+            }
+            record_issue(e.clone());
+            first.get_or_insert(e);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
+/// Carries out [`OpKind::Replace`]. `recycle` puts items into the Recycle Bin and
+/// returns (item, its place in the bin) pairs, or an error when some stayed.
+pub fn replace(
+    op: &Op,
+    moving: bool,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(u64, &Path),
+    recycle: &mut dyn FnMut(Vec<PathBuf>) -> (Vec<(PathBuf, PathBuf)>, Result<(), String>),
+) -> Result<(), String> {
+    struct Staged {
+        src: PathBuf,
+        tmp: PathBuf,
+        target: PathBuf,
+        renamed: bool,
+    }
+    fn discard(s: &Staged) {
+        if s.renamed {
+            let _ = rename_new(&s.tmp, &s.src);
+        } else {
+            let _ = remove_any(&s.tmp);
+        }
+    }
+    let dest = need_dest(op)?;
+    let mut staged: Vec<Staged> = Vec::new();
+    // 1. Everything new is made ready beside the old items.
+    let ready = each(op, cancel, |src| {
+        refuse_into_itself(src, dest)?;
+        let target = dest.join(file_name(src)?);
+        let tmp = part_path(&target);
+        let renamed = moving
+            && match rename_new(src, &tmp) {
+                Ok(()) => true,
+                Err(e) if is_cross_device(&e) => false,
+                Err(e) => return Err(io_msg(crate::tr("Nie można przenieść", "Could not move"), src, e)),
+            };
+        if !renamed {
+            copy_checked(src, &tmp, cancel, progress)?;
+        }
+        staged.push(Staged { src: src.to_path_buf(), tmp, target, renamed });
+        Ok(())
+    });
+    if cancel.is_cancelled() {
+        staged.iter().for_each(discard);
+        return Err(cancelled());
+    }
+    if staged.is_empty() {
+        return ready;
+    }
+    // 2. The old items go to the Recycle Bin.
+    let (binned, recycled) = recycle(staged.iter().map(|s| s.target.clone()).filter(|t| std::fs::symlink_metadata(t).is_ok()).collect());
+    let key = |p: &Path| p.to_string_lossy().to_lowercase();
+    let binned: HashMap<String, PathBuf> = binned.into_iter().map(|(old, bin)| (key(&old), bin)).collect();
+    // 3. The new ones take their names.
+    let mut first = ready.err();
+    for s in &staged {
+        let placed = if std::fs::symlink_metadata(&s.target).is_ok() {
+            let why = recycled.as_ref().err().cloned().unwrap_or_default();
+            let t = s.target.display();
+            Err(crate::trf!("Nie zastąpiono „{t}”: {why}", "“{t}” was not replaced: {why}"))
+        } else {
+            rename_new(&s.tmp, &s.target).map_err(|e| io_msg(crate::tr("Nie można zapisać", "Could not write"), &s.target, e))
+        };
+        if let Err(e) = placed {
+            discard(s);
+            record_issue(e.clone());
+            first.get_or_insert(e);
+            continue;
+        }
+        let bin = binned.get(&key(&s.target));
+        STEPS.with(|st| {
+            let mut st = st.borrow_mut();
+            // Without the old item, undoing a copy would leave nothing at all.
+            if let Some(bin) = bin {
+                st.push(Step::Move { now: bin.clone(), before: s.target.clone() });
+            }
+            if moving {
+                st.push(Step::Move { now: s.target.clone(), before: s.src.clone() });
+            } else if bin.is_some() {
+                st.push(Step::Recycle(s.target.clone()));
+            }
+        });
+        if moving && !s.renamed {
+            if let Err(e) = remove_any(&s.src) {
+                let e = io_msg(crate::tr("Skopiowano, ale nie można usunąć oryginału", "Copied, but the original could not be removed"), &s.src, e);
+                record_issue(e.clone());
+                first.get_or_insert(e);
+            }
+        }
+        progress(0, &s.src);
+    }
+    first.map_or(Ok(()), Err)
+}
+/// Buffer for reading files in pieces.
 const CHUNK: usize = 1 << 20;
 
 /// Pure-std backend. Copies go to a temporary `<name>.ekpart` sibling that is
@@ -111,44 +301,32 @@ impl FileOpBackend for StdBackend {
         match &op.kind {
             OpKind::Copy => {
                 let dest = need_dest(op)?;
-                let mut buf = vec![0u8; CHUNK];
-                for src in &op.sources {
-                    check(cancel)?;
+                each(op, cancel, |src| {
                     let name = file_name(src)?;
                     refuse_into_itself(src, dest)?;
                     let target = dest.join(unique_name(dest, &name));
-                    copy_into_place(src, &target, cancel, progress, &mut buf)?;
+                    copy_into_place(src, &target, cancel, progress)?;
                     record_result(src, &target);
-                }
-                Ok(())
+                    Ok(())
+                })
             }
             OpKind::Move => {
                 let dest = need_dest(op)?;
-                let mut buf = Vec::new();
-                for src in &op.sources {
-                    check(cancel)?;
+                each(op, cancel, |src| {
                     let name = file_name(src)?;
-                    std::fs::symlink_metadata(src).map_err(|e| io_msg("Nie znaleziono", src, e))?;
+                    std::fs::symlink_metadata(src).map_err(|e| io_msg(not_found(), src, e))?;
                     if src.parent() == Some(dest) {
-                        continue; // moving into its own folder: nothing to do
+                        return Ok(()); // moving into its own folder: nothing to do
                     }
                     refuse_into_itself(src, dest)?;
                     let target = dest.join(unique_name(dest, &name));
-                    match std::fs::rename(src, &target) {
-                        Ok(()) => progress(0, src),
-                        Err(e) if is_cross_device(&e) => {
-                            if buf.is_empty() {
-                                buf = vec![0u8; CHUNK];
-                            }
-                            copy_into_place(src, &target, cancel, progress, &mut buf)?;
-                            remove_any(src).map_err(|e| io_msg("Skopiowano, ale nie można usunąć oryginału", src, e))?;
-                        }
-                        Err(e) => return Err(io_msg("Nie można przenieść", src, e)),
-                    }
+                    move_with(src, &target, cancel, progress)?;
                     record_result(src, &target);
-                }
-                Ok(())
+                    Ok(())
+                })
             }
+            OpKind::Replace { moving } => replace(op, *moving, cancel, progress, &mut |_| (Vec::new(), Err(no_bin()))),
+            OpKind::Shortcut => Err(crate::tr("Skróty działają tylko w systemie Windows", "Shortcuts only work on Windows").into()),
             OpKind::RemoveEmptyDirs => {
                 for src in &op.sources {
                     // Plain remove_dir: refuses a folder that still has anything in it.
@@ -156,31 +334,28 @@ impl FileOpBackend for StdBackend {
                 }
                 Ok(())
             }
-            OpKind::Recycle => Err("Kosz nie jest dostępny w tym trybie — użyj trwałego usuwania".into()),
-            OpKind::DeletePermanent => {
-                for src in &op.sources {
-                    check(cancel)?;
-                    remove_any(src).map_err(|e| io_msg("Nie można usunąć", src, e))?;
-                    progress(0, src);
-                }
+            OpKind::Recycle => Err(no_bin()),
+            OpKind::DeletePermanent => each(op, cancel, |src| {
+                remove_any(src).map_err(|e| io_msg(crate::tr("Nie można usunąć", "Could not delete"), src, e))?;
+                progress(0, src);
                 Ok(())
-            }
+            }),
             OpKind::Rename { new_name } => {
                 let [src] = op.sources.as_slice() else {
-                    return Err("Zmiana nazwy wymaga dokładnie jednego elementu".into());
+                    return Err(crate::tr("Zmiana nazwy wymaga dokładnie jednego elementu", "Renaming needs exactly one item").into());
                 };
                 validate_name(new_name).map_err(|e| e.to_string())?;
                 let old = file_name(src)?;
                 if old == *new_name {
                     return Ok(());
                 }
-                let parent = src.parent().ok_or_else(|| format!("Nie można zmienić nazwy „{}”", src.display()))?;
+                let parent = src.parent().ok_or_else(|| crate::trf!("Nie można zmienić nazwy „{}”", "Cannot rename “{}”", src.display()))?;
                 let target = parent.join(new_name);
-                std::fs::symlink_metadata(src).map_err(|e| io_msg("Nie znaleziono", src, e))?;
+                std::fs::symlink_metadata(src).map_err(|e| io_msg(crate::tr("Nie znaleziono", "Not found:"), src, e))?;
                 if std::fs::symlink_metadata(&target).is_ok() && !same_file(src, &target, &old, new_name) {
-                    return Err(format!("Element o nazwie „{new_name}” już istnieje"));
+                    return Err(crate::trf!("Element o nazwie „{new_name}” już istnieje", "An item named “{new_name}” already exists"));
                 }
-                std::fs::rename(src, &target).map_err(|e| io_msg("Nie można zmienić nazwy", src, e))?;
+                rename_new(src, &target).map_err(|e| io_msg(crate::tr("Nie można zmienić nazwy", "Cannot rename"), src, e))?;
                 record_result(src, &target);
                 progress(0, &target);
                 Ok(())
@@ -190,8 +365,8 @@ impl FileOpBackend for StdBackend {
                 validate_name(name).map_err(|e| e.to_string())?;
                 let target = dest.join(name);
                 std::fs::create_dir(&target).map_err(|e| match e.kind() {
-                    std::io::ErrorKind::AlreadyExists => format!("Element o nazwie „{name}” już istnieje"),
-                    _ => io_msg("Nie można utworzyć folderu", &target, e),
+                    std::io::ErrorKind::AlreadyExists => crate::trf!("Element o nazwie „{name}” już istnieje", "An item named “{name}” already exists"),
+                    _ => io_msg(crate::tr("Nie można utworzyć folderu", "Cannot create the folder"), &target, e),
                 })?;
                 record_result(dest, &target);
                 progress(0, &target);
@@ -201,27 +376,35 @@ impl FileOpBackend for StdBackend {
     }
 }
 
+fn no_bin() -> String {
+    crate::tr("Kosz nie jest tu dostępny — użyj trwałego usuwania", "The Recycle Bin is not available here — delete permanently instead").into()
+}
+
+fn not_found() -> &'static str {
+    crate::tr("Nie znaleziono", "Not found")
+}
+
 fn check(cancel: &CancelToken) -> Result<(), String> {
-    if cancel.checkpoint() { Err(CANCELLED.into()) } else { Ok(()) }
+    if cancel.checkpoint() { Err(cancelled()) } else { Ok(()) }
 }
 
 fn need_dest(op: &Op) -> Result<&Path, String> {
-    op.dest.as_deref().ok_or_else(|| "Brak folderu docelowego".to_string())
+    op.dest.as_deref().ok_or_else(|| crate::tr("Brak folderu docelowego", "There is no destination folder").to_string())
 }
 
 fn file_name(p: &Path) -> Result<String, String> {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| format!("Nieprawidłowa ścieżka „{}”", p.display()))
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| crate::trf!("Nieprawidłowa ścieżka „{}”", "Invalid path “{}”", p.display()))
 }
 
 fn io_msg(what: &str, p: &Path, e: std::io::Error) -> String {
-    format!("{what} „{}”: {e}", p.display())
+    crate::trf!("{what} „{}”: {e}", "{what} “{}”: {e}", p.display())
 }
 
 fn refuse_into_itself(src: &Path, dest: &Path) -> Result<(), String> {
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let is_dir = std::fs::symlink_metadata(src).map(|m| m.is_dir()).unwrap_or(false);
     if is_dir && canon(dest).starts_with(canon(src)) {
-        return Err(format!("Nie można umieścić folderu „{}” w nim samym", src.display()));
+        return Err(crate::trf!("Nie można umieścić folderu „{}” w nim samym", "Cannot put the folder “{}” inside itself", src.display()));
     }
     Ok(())
 }
@@ -273,7 +456,8 @@ fn remove_any(p: &Path) -> std::io::Result<()> {
 }
 
 fn part_path(target: &Path) -> PathBuf {
-    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // Shortened so that a very long name still has room for the ending.
+    let name: String = target.file_name().map(|n| n.to_string_lossy().chars().take(100).collect()).unwrap_or_default();
     let mut n = 1u32;
     loop {
         let p = if n == 1 { target.with_file_name(format!("{name}.ekpart")) } else { target.with_file_name(format!("{name}.{n}.ekpart")) };
@@ -291,15 +475,64 @@ fn copy_into_place(
     target: &Path,
     cancel: &CancelToken,
     progress: &mut dyn FnMut(u64, &Path),
-    buf: &mut [u8],
 ) -> Result<(), String> {
     let tmp = part_path(target);
-    let r = copy_tree(src, &tmp, cancel, progress, buf)
-        .and_then(|()| std::fs::rename(&tmp, target).map_err(|e| io_msg("Nie można zapisać", target, e)));
+    let r = copy_checked(src, &tmp, cancel, progress)
+        .and_then(|()| rename_new(&tmp, target).map_err(|e| io_msg(crate::tr("Nie można zapisać", "Cannot write"), target, e)));
     if r.is_err() {
         let _ = remove_any(&tmp);
     }
     r
+}
+
+/// Copy to the temporary place `tmp` and, when asked for, compare the result with
+/// the original. Leaves nothing behind on failure.
+fn copy_checked(src: &Path, tmp: &Path, cancel: &CancelToken, progress: &mut dyn FnMut(u64, &Path)) -> Result<(), String> {
+    let r = copy_tree(src, tmp, cancel, progress).and_then(|()| if verify_on() { same_content(src, tmp, cancel) } else { Ok(()) });
+    if r.is_err() {
+        let _ = remove_any(tmp);
+    }
+    r
+}
+
+/// Compare a copy with its original, byte by byte (links are not followed).
+fn same_content(src: &Path, copy: &Path, cancel: &CancelToken) -> Result<(), String> {
+    use std::io::Read;
+    let cannot = |p: &Path, e| io_msg(crate::tr("Nie można sprawdzić kopii", "Could not check the copy"), p, e);
+    let mut stack = vec![(src.to_path_buf(), copy.to_path_buf())];
+    let (mut a, mut b) = (vec![0u8; CHUNK], vec![0u8; CHUNK]);
+    while let Some((s, c)) = stack.pop() {
+        check(cancel)?;
+        let m = std::fs::symlink_metadata(&s).map_err(|e| cannot(&s, e))?;
+        if m.is_dir() {
+            for ent in std::fs::read_dir(&s).map_err(|e| cannot(&s, e))? {
+                let ent = ent.map_err(|e| cannot(&s, e))?;
+                stack.push((ent.path(), c.join(ent.file_name())));
+            }
+        } else if m.is_file() {
+            let mut fs = std::fs::File::open(&s).map_err(|e| cannot(&s, e))?;
+            let mut fc = std::fs::File::open(&c).map_err(|e| cannot(&c, e))?;
+            let differs = || {
+                let p = s.display();
+                crate::trf!("Kopia „{p}” różni się od oryginału i została odrzucona", "The copy of “{p}” differs from the original and was discarded")
+            };
+            if m.len() != fc.metadata().map_err(|e| cannot(&c, e))?.len() {
+                return Err(differs());
+            }
+            loop {
+                check(cancel)?;
+                let n = fs.read(&mut a).map_err(|e| cannot(&s, e))?;
+                if n == 0 {
+                    break;
+                }
+                fc.read_exact(&mut b[..n]).map_err(|e| cannot(&c, e))?;
+                if a[..n] != b[..n] {
+                    return Err(differs());
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn copy_tree(
@@ -307,27 +540,26 @@ fn copy_tree(
     dst: &Path,
     cancel: &CancelToken,
     progress: &mut dyn FnMut(u64, &Path),
-    buf: &mut [u8],
 ) -> Result<(), String> {
-    let m = std::fs::symlink_metadata(src).map_err(|e| io_msg("Nie znaleziono", src, e))?;
+    let m = std::fs::symlink_metadata(src).map_err(|e| io_msg(crate::tr("Nie znaleziono", "Not found:"), src, e))?;
     if !m.is_dir() {
-        return copy_leaf(src, dst, &m, cancel, progress, buf);
+        return copy_leaf(src, dst, &m, cancel, progress);
     }
     // iterative walk: deep trees can't overflow the stack; links never followed
     let mut stack = vec![(src.to_path_buf(), dst.to_path_buf())];
     while let Some((s, d)) = stack.pop() {
         check(cancel)?;
-        std::fs::create_dir(&d).map_err(|e| io_msg("Nie można utworzyć folderu", &d, e))?;
-        let rd = std::fs::read_dir(&s).map_err(|e| io_msg("Brak dostępu do", &s, e))?;
+        std::fs::create_dir(&d).map_err(|e| io_msg(crate::tr("Nie można utworzyć folderu", "Cannot create the folder"), &d, e))?;
+        let rd = std::fs::read_dir(&s).map_err(|e| io_msg(crate::tr("Brak dostępu do", "No access to"), &s, e))?;
         for ent in rd {
             check(cancel)?;
-            let ent = ent.map_err(|e| io_msg("Błąd odczytu", &s, e))?;
+            let ent = ent.map_err(|e| io_msg(crate::tr("Błąd odczytu", "Cannot read"), &s, e))?;
             let (sp, dp) = (ent.path(), d.join(ent.file_name()));
-            let em = std::fs::symlink_metadata(&sp).map_err(|e| io_msg("Nie znaleziono", &sp, e))?;
+            let em = std::fs::symlink_metadata(&sp).map_err(|e| io_msg(crate::tr("Nie znaleziono", "Not found:"), &sp, e))?;
             if em.is_dir() {
                 stack.push((sp, dp));
             } else {
-                copy_leaf(&sp, &dp, &em, cancel, progress, buf)?;
+                copy_leaf(&sp, &dp, &em, cancel, progress)?;
             }
         }
     }
@@ -340,40 +572,103 @@ fn copy_leaf(
     m: &std::fs::Metadata,
     cancel: &CancelToken,
     progress: &mut dyn FnMut(u64, &Path),
-    buf: &mut [u8],
 ) -> Result<(), String> {
     if m.file_type().is_symlink() {
         return copy_link(src, dst);
     }
-    use std::io::{Read, Write};
-    let mut r = std::fs::File::open(src).map_err(|e| io_msg("Nie można otworzyć", src, e))?;
-    let mut w = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dst)
-        .map_err(|e| io_msg("Nie można utworzyć", dst, e))?;
-    loop {
-        check(cancel)?;
-        let n = match r.read(buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(io_msg("Błąd odczytu", src, e)),
-        };
-        w.write_all(&buf[..n]).map_err(|e| io_msg("Błąd zapisu", dst, e))?;
-        progress(n as u64, src);
+    #[cfg(windows)]
+    return copy_file_ex(src, dst, cancel, progress);
+    #[cfg(not(windows))]
+    {
+        use std::io::{Read, Write};
+        let mut buf = vec![0u8; CHUNK];
+        let mut r = std::fs::File::open(src).map_err(|e| io_msg(crate::tr("Nie można otworzyć", "Cannot open"), src, e))?;
+        let mut w = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dst)
+            .map_err(|e| io_msg(crate::tr("Nie można utworzyć", "Cannot create"), dst, e))?;
+        loop {
+            check(cancel)?;
+            let n = match r.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(io_msg(crate::tr("Błąd odczytu", "Cannot read"), src, e)),
+            };
+            w.write_all(&buf[..n]).map_err(|e| io_msg(crate::tr("Błąd zapisu", "Cannot write"), dst, e))?;
+            progress(n as u64, src);
+        }
+        // best effort: keep modification time and read-only flag
+        if let Ok(t) = m.modified() {
+            let _ = w.set_modified(t);
+        }
+        drop(w);
+        let _ = std::fs::set_permissions(dst, m.permissions());
+        Ok(())
     }
-    // best effort: keep modification time and read-only flag
-    if let Ok(t) = m.modified() {
-        let _ = w.set_modified(t);
+}
+
+/// `CopyFileExW`: keeps dates, attributes and alternate streams (the "downloaded
+/// from the internet" mark among them), and can be paused and cancelled.
+#[cfg(windows)]
+fn copy_file_ex(src: &Path, dst: &Path, cancel: &CancelToken, progress: &mut dyn FnMut(u64, &Path)) -> Result<(), String> {
+    use std::ffi::c_void;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        COPYPROGRESSROUTINE_PROGRESS, COPY_FILE_ALLOW_DECRYPTED_DESTINATION, COPY_FILE_FAIL_IF_EXISTS, CopyFileExW,
+        LPPROGRESS_ROUTINE_CALLBACK_REASON, PROGRESS_CANCEL, PROGRESS_CONTINUE,
+    };
+    use windows::core::PCWSTR;
+    struct Ctx<'a, 'b> {
+        src: &'a Path,
+        cancel: &'a CancelToken,
+        progress: &'a mut (dyn FnMut(u64, &Path) + 'b),
+        done: i64,
     }
-    drop(w);
-    let _ = std::fs::set_permissions(dst, m.permissions());
-    Ok(())
+    unsafe extern "system" fn step(
+        _total: i64,
+        done: i64,
+        _stream: i64,
+        _stream_done: i64,
+        _n: u32,
+        _why: LPPROGRESS_ROUTINE_CALLBACK_REASON,
+        _from: HANDLE,
+        _to: HANDLE,
+        data: *const c_void,
+    ) -> COPYPROGRESSROUTINE_PROGRESS {
+        // SAFETY: `data` is the `Ctx` below, alive and unshared for the whole CopyFileExW call.
+        let ctx = unsafe { &mut *(data as *mut Ctx) };
+        if ctx.cancel.checkpoint() {
+            return PROGRESS_CANCEL;
+        }
+        if done > ctx.done {
+            (ctx.progress)((done - ctx.done) as u64, ctx.src);
+            ctx.done = done;
+        }
+        PROGRESS_CONTINUE
+    }
+    let (a, b) = (wide(src), wide(dst));
+    let mut ctx = Ctx { src, cancel, progress, done: 0 };
+    let r = unsafe {
+        CopyFileExW(
+            PCWSTR(a.as_ptr()),
+            PCWSTR(b.as_ptr()),
+            Some(step),
+            Some(&mut ctx as *mut Ctx as *const c_void),
+            None,
+            COPY_FILE_FAIL_IF_EXISTS | COPY_FILE_ALLOW_DECRYPTED_DESTINATION,
+        )
+    };
+    match r {
+        Ok(()) => Ok(()),
+        Err(_) if cancel.is_cancelled() => Err(cancelled()),
+        Err(e) => Err(io_msg(crate::tr("Nie można skopiować", "Cannot copy"), src, os_error(e))),
+    }
 }
 
 fn copy_link(src: &Path, dst: &Path) -> Result<(), String> {
-    let to = std::fs::read_link(src).map_err(|e| io_msg("Nie można odczytać dowiązania", src, e))?;
+    let to = std::fs::read_link(src).map_err(|e| io_msg(crate::tr("Nie można odczytać dowiązania", "Cannot read the link"), src, e))?;
     #[cfg(unix)]
     let r = std::os::unix::fs::symlink(&to, dst);
     #[cfg(windows)]
@@ -384,7 +679,7 @@ fn copy_link(src: &Path, dst: &Path) -> Result<(), String> {
     };
     #[cfg(not(any(unix, windows)))]
     let r: std::io::Result<()> = Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
-    r.map_err(|e| io_msg("Nie można skopiować dowiązania", src, e))
+    r.map_err(|e| io_msg(crate::tr("Nie można skopiować dowiązania", "Cannot copy the link"), src, e))
 }
 
 /// Bytes of regular files under `p` (links not followed, unreadable parts skipped).
@@ -447,7 +742,8 @@ fn op_volume(op: &Op) -> String {
 
 struct Job {
     id: u64,
-    op: Op,
+    ops: Vec<Op>,
+    issues: Vec<String>,
     cancel: CancelToken,
 }
 
@@ -455,7 +751,7 @@ struct Shared {
     backend: Arc<dyn FileOpBackend>,
     subscribers: Mutex<Vec<Sender<JobEvent>>>,
     tokens: Mutex<HashMap<u64, CancelToken>>,
-    results: Mutex<HashMap<u64, Vec<(PathBuf, PathBuf)>>>,
+    steps: Mutex<HashMap<u64, Vec<Step>>>,
 }
 
 impl Shared {
@@ -465,35 +761,60 @@ impl Shared {
     }
 
     fn run_job(&self, job: Job) {
-        let Job { id, op, cancel } = job;
+        let Job { id, ops, mut issues, cancel } = job;
         if cancel.is_cancelled() {
+            lock(&self.tokens).remove(&id);
             self.emit(JobEvent::Cancelled { id });
             return;
         }
-        let total_bytes = self.backend.estimate(&op, &cancel);
+        let sizes: Vec<Option<u64>> = ops.iter().map(|op| self.backend.estimate(op, &cancel)).collect();
+        let total_bytes = sizes.iter().any(Option::is_some).then(|| sizes.iter().flatten().sum());
         self.emit(JobEvent::Started { id, total_bytes });
         let mut done = 0u64;
         let mut last_emit: Option<Instant> = None;
-        take_results(); // nothing left over from an earlier job on this worker
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.backend.run(&op, &cancel, &mut |delta, current| {
-                done += delta;
-                if last_emit.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
-                    last_emit = Some(Instant::now());
-                    self.emit(JobEvent::Progress { id, done_bytes: done, current: current.to_path_buf() });
+        // nothing left over from an earlier job on this worker
+        take_steps(&OpKind::RemoveEmptyDirs);
+        take_issues();
+        let (mut steps, mut errors) = (Vec::new(), Vec::new());
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for op in &ops {
+            // One part that fails does not stop the others; cancelling does.
+            if cancel.checkpoint() {
+                break;
+            }
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.backend.run(op, &cancel, &mut |delta, current| {
+                    done += delta;
+                    if last_emit.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
+                        last_emit = Some(Instant::now());
+                        self.emit(JobEvent::Progress { id, done_bytes: done, current: current.to_path_buf() });
+                    }
+                })
+            }))
+            .unwrap_or_else(|_| Err(crate::tr("Błąd wewnętrzny operacji na plikach", "Internal error in the file operation").into()));
+            steps.extend(take_steps(&op.kind));
+            let found = take_issues();
+            if let Err(e) = result {
+                if found.is_empty() {
+                    issues.push(e.clone());
                 }
-            })
-        }))
-        .unwrap_or_else(|_| Err("Błąd wewnętrzny operacji na plikach".into()));
-        let ev = match result {
-            Ok(()) => JobEvent::Finished { id, affected_dirs: affected_dirs(&op) },
-            Err(_) if cancel.is_cancelled() => JobEvent::Cancelled { id },
-            Err(error) => JobEvent::Failed { id, error, affected_dirs: affected_dirs(&op) },
+                errors.push(e);
+            }
+            issues.extend(found);
+            dirs.extend(affected_dirs(op));
+        }
+        let mut seen = std::collections::HashSet::new();
+        dirs.retain(|p| seen.insert(p.clone()));
+        let ev = if cancel.is_cancelled() && (!errors.is_empty() || ops.len() > 1) {
+            JobEvent::Cancelled { id }
+        } else if let Some(error) = errors.into_iter().next() {
+            JobEvent::Failed { id, error, affected_dirs: dirs, issues }
+        } else {
+            JobEvent::Finished { id, affected_dirs: dirs, issues }
         };
         lock(&self.tokens).remove(&id);
-        let results = take_results();
-        if !results.is_empty() {
-            lock(&self.results).insert(id, results);
+        if !steps.is_empty() {
+            lock(&self.steps).insert(id, steps);
         }
         self.emit(ev);
     }
@@ -517,23 +838,29 @@ pub struct JobQueue {
 impl JobQueue {
     pub fn new(backend: Arc<dyn FileOpBackend>) -> Self {
         JobQueue {
-            shared: Arc::new(Shared { backend, subscribers: Mutex::new(Vec::new()), tokens: Mutex::new(HashMap::new()), results: Mutex::new(HashMap::new()) }),
+            shared: Arc::new(Shared { backend, subscribers: Mutex::new(Vec::new()), tokens: Mutex::new(HashMap::new()), steps: Mutex::new(HashMap::new()) }),
             workers: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
         }
     }
 
-    /// Where job `id` put each source (once, after it ended).
-    pub fn take_results(&self, id: u64) -> Vec<(PathBuf, PathBuf)> {
-        lock(&self.shared.results).remove(&id).unwrap_or_default()
+    /// How to undo job `id` (once, after it ended).
+    pub fn take_steps(&self, id: u64) -> Vec<Step> {
+        lock(&self.shared.steps).remove(&id).unwrap_or_default()
     }
 
     pub fn submit(&self, op: Op) -> u64 {
+        self.submit_all(vec![op], Vec::new())
+    }
+
+    /// Several operations as one job, run in order on the first one's volume.
+    /// `issues` (known beforehand) go into the job's report.
+    pub fn submit_all(&self, ops: Vec<Op>, issues: Vec<String>) -> u64 {
         let id = self.next_id.fetch_add(1, AtomicOrdering::Relaxed);
         let cancel = CancelToken::new();
         lock(&self.shared.tokens).insert(id, cancel.clone());
-        let key = op_volume(&op);
-        let mut job = Job { id, op, cancel };
+        let key = ops.first().map(op_volume).unwrap_or_else(|| "/".into());
+        let mut job = Job { id, ops, issues, cancel };
         let mut workers = lock(&self.workers);
         // retry once if a worker vanished (thread could not be spawned / died)
         for _ in 0..2 {
@@ -550,8 +877,9 @@ impl JobQueue {
         lock(&self.shared.tokens).remove(&id);
         self.shared.emit(JobEvent::Failed {
             id,
-            error: "Nie można uruchomić operacji w tle".into(),
+            error: crate::tr("Nie można uruchomić operacji w tle", "Cannot start a background operation").into(),
             affected_dirs: Vec::new(),
+            issues: Vec::new(),
         });
         id
     }
@@ -842,5 +1170,147 @@ mod tests {
         assert_eq!(volume_key(Path::new(r"\\server\share")), r"\\server\share");
         assert_eq!(volume_key(Path::new("/home/x")), "/");
         assert_eq!(volume_key(Path::new("relative")), "/");
+    }
+
+    /// `dir/new/f.txt` ("new") to be copied over `dir/old/f.txt` ("old").
+    fn replace_fixture(moving: bool) -> (tempfile::TempDir, PathBuf, PathBuf, Op) {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dst) = (d.path().join("new"), d.path().join("old"));
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&dst).unwrap();
+        fs::write(src.join("f.txt"), "new").unwrap();
+        fs::write(dst.join("f.txt"), "old").unwrap();
+        let o = op(OpKind::Replace { moving }, &[&src.join("f.txt")], Some(&dst));
+        (d, src.join("f.txt"), dst, o)
+    }
+
+    #[test]
+    fn replace_puts_the_old_item_in_the_bin_only_when_the_new_one_is_ready() {
+        for moving in [false, true] {
+            let (d, src, dst, o) = replace_fixture(moving);
+            let bin = d.path().join("$Recycle.Bin");
+            replace(&o, moving, &CancelToken::new(), &mut |_, _| {}, &mut |paths| {
+                assert_eq!(names_in(&dst), ["f.txt", "f.txt.ekpart"], "the new file is already here");
+                fs::rename(&paths[0], &bin).unwrap();
+                (vec![(paths[0].clone(), bin.clone())], Ok(()))
+            })
+            .unwrap();
+            assert_eq!(fs::read_to_string(dst.join("f.txt")).unwrap(), "new");
+            assert_eq!(names_in(&dst), ["f.txt"]);
+            assert_eq!(src.exists(), !moving);
+            // Undo brings the old one back.
+            let steps = take_steps(&o.kind);
+            let r = crate::undo::run(&steps, &mut |p| (vec![], fs::remove_file(&p[0]).map_err(|e| e.to_string())));
+            assert!(r.errors.is_empty(), "{:?}", r.errors);
+            assert_eq!(fs::read_to_string(dst.join("f.txt")).unwrap(), "old");
+            assert_eq!(fs::read_to_string(&src).unwrap(), "new");
+        }
+    }
+
+    #[test]
+    fn replace_that_cannot_recycle_keeps_the_old_item() {
+        for moving in [false, true] {
+            let (_d, src, dst, o) = replace_fixture(moving);
+            let r = replace(&o, moving, &CancelToken::new(), &mut |_, _| {}, &mut |_| (vec![], Err("nie ma Kosza".into())));
+            assert!(r.unwrap_err().contains("nie ma Kosza"));
+            assert_eq!(fs::read_to_string(dst.join("f.txt")).unwrap(), "old");
+            assert_eq!(names_in(&dst), ["f.txt"]);
+            assert_eq!(fs::read_to_string(&src).unwrap(), "new", "the source is back too");
+            take_issues();
+        }
+    }
+
+    #[test]
+    fn replace_cancelled_or_failed_while_copying_never_touches_the_old_item() {
+        let (_d, src, dst, o) = replace_fixture(false);
+        let c = CancelToken::new();
+        let r = replace(&o, false, &c, &mut |_, _| c.cancel(), &mut |_| panic!("nothing may be recycled"));
+        assert!(r.is_err());
+        assert_eq!(names_in(&dst), ["f.txt"]);
+        // The source went away (unplugged drive, lost network share).
+        fs::remove_file(&src).unwrap();
+        assert!(replace(&o, false, &CancelToken::new(), &mut |_, _| {}, &mut |_| panic!("nothing may be recycled")).is_err());
+        assert_eq!(fs::read_to_string(dst.join("f.txt")).unwrap(), "old");
+        take_issues();
+    }
+
+    #[test]
+    fn one_job_runs_all_parts_and_reports_what_failed() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, out) = (d.path().join("a"), d.path().join("b"), d.path().join("out"));
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
+        fs::create_dir(&out).unwrap();
+        let q = JobQueue::new(Arc::new(StdBackend));
+        let rx = q.subscribe();
+        let gone = d.path().join("gone");
+        let id = q.submit_all(
+            vec![op(OpKind::Copy, &[&gone, &a], Some(&out)), op(OpKind::Copy, &[&b], Some(&out))],
+            vec!["znane wcześniej".into()],
+        );
+        match wait_end(&rx, id).last() {
+            Some(JobEvent::Failed { issues, .. }) => {
+                assert_eq!(issues.len(), 2, "{issues:?}");
+                assert_eq!(issues[0], "znane wcześniej");
+                assert!(issues[1].contains("gone"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(names_in(&out), ["a", "b"], "the rest was copied");
+        assert_eq!(q.take_steps(id).len(), 2);
+    }
+
+    /// Fails like a full disk.
+    struct DiskFull;
+    impl FileOpBackend for DiskFull {
+        fn run(&self, _: &Op, _: &CancelToken, _: &mut dyn FnMut(u64, &Path)) -> Result<(), String> {
+            Err(io_msg("Błąd zapisu", Path::new("x"), std::io::ErrorKind::StorageFull.into()))
+        }
+    }
+    struct Panics;
+    impl FileOpBackend for Panics {
+        fn run(&self, _: &Op, _: &CancelToken, _: &mut dyn FnMut(u64, &Path)) -> Result<(), String> {
+            panic!("bug")
+        }
+    }
+
+    #[test]
+    fn a_full_disk_or_a_crash_fails_the_job_and_the_queue_goes_on() {
+        for be in [Arc::new(DiskFull) as Arc<dyn FileOpBackend>, Arc::new(Panics)] {
+            let q = JobQueue::new(be);
+            let rx = q.subscribe();
+            for _ in 0..2 {
+                let id = q.submit(op(OpKind::Copy, &[Path::new("/x")], Some(Path::new("/y"))));
+                assert!(matches!(wait_end(&rx, id).last(), Some(JobEvent::Failed { issues, .. }) if issues.len() == 1));
+            }
+        }
+    }
+
+    #[test]
+    fn checking_a_copy_notices_a_changed_byte() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        for r in [&a, &b] {
+            fs::create_dir(r).unwrap();
+            fs::write(r.join("f"), vec![1u8; 2_500_000]).unwrap();
+        }
+        let c = CancelToken::new();
+        assert_eq!(same_content(&a, &b, &c), Ok(()));
+        let mut bytes = vec![1u8; 2_500_000];
+        bytes[2_400_000] = 2;
+        fs::write(b.join("f"), bytes).unwrap();
+        assert!(same_content(&a, &b, &c).is_err());
+        fs::remove_file(b.join("f")).unwrap();
+        assert!(same_content(&a, &b, &c).is_err());
+    }
+
+    #[test]
+    fn renaming_never_replaces() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
+        assert!(rename_new(&a, &b).is_err());
+        assert_eq!(fs::read_to_string(&b).unwrap(), "b");
     }
 }

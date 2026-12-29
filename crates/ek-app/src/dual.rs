@@ -41,14 +41,14 @@ impl Workspace {
         (!dir.as_os_str().is_empty() && !ek_core::virt::is_virtual(&dir)).then_some(dir)
     }
 
-    pub fn send_to_other_pane(&mut self, mv: bool, _cx: &mut Context<Self>) {
+    pub fn send_to_other_pane(&mut self, mv: bool, cx: &mut Context<Self>) {
         let Some(dest) = self.other_pane_dir() else {
-            self.warnings.push("Włącz dwa panele (Ctrl+Shift+D) i otwórz folder w drugim panelu.".into());
+            self.warnings.push(ek_core::tr("Włącz dwa panele (Ctrl+Shift+D) i otwórz folder w drugim panelu.", "Turn on two panes (Ctrl+Shift+D) and open a folder in the other one.").into());
             return;
         };
         if self.current_archive().is_some() {
             // Out of an archive: extract into the other pane's folder.
-            self.extract_to(dest, None, _cx);
+            self.extract_to(dest, None, cx);
             return;
         }
         let sources = self.selected_paths();
@@ -56,8 +56,8 @@ impl Workspace {
             return;
         }
         let n = sources.len();
-        let label = format!("{} {} {} do „{}”", if mv { "Przenoszenie" } else { "Kopiowanie" }, n, elements(n), crate::platform::display_name(&dest));
-        self.submit(Op { kind: if mv { OpKind::Move } else { OpKind::Copy }, sources, dest: Some(dest) }, label);
+        let label = ek_core::trf!("{} {} {} do „{}”", "{} {} {} to “{}”", if mv { ek_core::tr("Przenoszenie", "Moving") } else { ek_core::tr("Kopiowanie", "Copying") }, n, elements(n), crate::platform::display_name(&dest));
+        self.submit(Op { kind: if mv { OpKind::Move } else { OpKind::Copy }, sources, dest: Some(dest) }, label, cx);
     }
 
     /// Keep the pair in step with tab changes; drops it when one of its tabs is gone.

@@ -23,13 +23,13 @@ impl TagColor {
 
     pub fn label(self) -> &'static str {
         match self {
-            TagColor::Red => "Czerwony",
-            TagColor::Orange => "Pomarańczowy",
-            TagColor::Yellow => "Żółty",
-            TagColor::Green => "Zielony",
-            TagColor::Blue => "Niebieski",
-            TagColor::Purple => "Fioletowy",
-            TagColor::Gray => "Szary",
+            TagColor::Red => crate::tr("Czerwony", "Red"),
+            TagColor::Orange => crate::tr("Pomarańczowy", "Orange"),
+            TagColor::Yellow => crate::tr("Żółty", "Yellow"),
+            TagColor::Green => crate::tr("Zielony", "Green"),
+            TagColor::Blue => crate::tr("Niebieski", "Blue"),
+            TagColor::Purple => crate::tr("Fioletowy", "Purple"),
+            TagColor::Gray => crate::tr("Szary", "Gray"),
         }
     }
 
@@ -122,7 +122,7 @@ impl Labels {
                     let (dir, _) = split(src);
                     self.moved(src, Path::new(&format!("{dir}{}{new_name}", sep(&dir))));
                 }
-                OpKind::Move => {
+                OpKind::Move | OpKind::Replace { moving: true } => {
                     let Some(dest) = &op.dest else { continue };
                     let d = dest.to_string_lossy().trim_end_matches(['\\', '/']).to_string();
                     let (_, name) = split(src);
@@ -132,7 +132,7 @@ impl Labels {
                     let (k, prefix) = (key(src), format!("{}\\", key(src)));
                     self.items.retain(|x, _| *x != k && !x.starts_with(&prefix));
                 }
-                OpKind::Copy | OpKind::NewFolder { .. } | OpKind::RemoveEmptyDirs => {}
+                OpKind::Copy | OpKind::NewFolder { .. } | OpKind::RemoveEmptyDirs | OpKind::Shortcut | OpKind::Replace { moving: false } => {}
             }
         }
         self.items.len() != before || self.items != snapshot

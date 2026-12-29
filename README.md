@@ -10,8 +10,15 @@
 </p>
 
 **Sol Explorer** to lekki i bardzo szybki eksplorator plików dla Windows, alternatywa dla systemowego Eksploratora.
-Okno nigdy nie czeka na dysk ani sieć, folder ze 100 000 plików otwiera się w ułamku sekundy, a rozmiary
+Dysk i sieć czyta w tle, więc okno się nie zacina, folder ze 100 000 plików otwiera się w ułamku sekundy, a rozmiary
 folderów widać tak samo jak rozmiary plików. Napisany w Rust, z interfejsem renderowanym na GPU (GPUI).
+
+Interfejs po polsku i angielsku. *The interface is available in Polish and English (Settings → General).*
+
+<p align="center">
+  <img src="docs/zrzut-jasny.png" alt="Sol Explorer: lista plików, karty i ulubione" width="49%">
+  <img src="docs/zrzut-ciemny.png" alt="Sol Explorer: ciemny motyw i widok ikon" width="49%">
+</p>
 
 ## ⬇️ Pobierz
 
@@ -28,14 +35,14 @@ kliknij **Więcej informacji → Uruchom mimo to**.
 ### 🔄 Aktualizacje
 
 Zainstalowany Sol Explorer sam sprawdza przy starcie i raz dziennie, czy na GitHubie jest nowa wersja.
-Jeśli jest, na dole okna pojawia się pasek **Zainstaluj**: program pobiera instalator, aktualizuje się
-i uruchamia ponownie. Ręcznie: **Ustawienia → Integracja → Aktualizacje → Sprawdź teraz**.
+Jeśli jest, na dole okna pojawia się pasek **Zainstaluj**: program pobiera instalator, porównuje jego sumę
+SHA-256 z tą, którą podaje GitHub, czeka na koniec kopiowania i dopiero wtedy aktualizuje się i uruchamia ponownie. Ręcznie: **Ustawienia → Integracja → Aktualizacje → Sprawdź teraz**.
 
 ## ✨ Funkcje
 
 | | |
 |---|---|
-| 🔎 **Wyszukiwanie jak Everything** | `Ctrl+Shift+F`: wyniki ze wszystkich dysków w trakcie pisania. Filtry `ext:pdf`, `size:>10mb`, `data:tydzień`, `typ:folder`, `*.jpg`; wszystkie wyniki jako karta. Pole szukania u góry (`Ctrl+F`) przeszukuje też podfoldery otwartego folderu, z kolumną „Lokalizacja” (przycisk obok pola to wyłącza). |
+| 🔎 **Szybkie wyszukiwanie** | `Ctrl+Shift+F`: wyniki z dysków lokalnych w trakcie pisania. Indeks powstaje przy pierwszym uruchomieniu i jest aktualizowany na bieżąco, dopóki program działa. Filtry `ext:pdf`, `size:>10mb`, `data:tydzień`, `typ:folder`, `*.jpg`; wszystkie wyniki jako karta. Pole szukania u góry (`Ctrl+F`) przeszukuje też podfoldery otwartego folderu, z kolumną „Lokalizacja” (przycisk obok pola to wyłącza). |
 | 👁️ **Szybki podgląd** | `Spacja`: duży podgląd obrazu, tekstu lub szczegółów; strzałki przechodzą dalej. |
 | 🗂️ **Karty** | Pionowe karty w pasku bocznym, `Ctrl+Shift+T` przywraca zamkniętą, duplikowanie, przeniesienie do nowego okna. |
 | 🪟 **Dwa panele** | `Ctrl+Shift+D`; `Shift+F5` kopiuje, `Shift+F6` przenosi do drugiego panelu. |
@@ -43,6 +50,8 @@ i uruchamia ponownie. Ręcznie: **Ustawienia → Integracja → Aktualizacje →
 | 🏷️ **Kolorowe tagi** | Na plikach i folderach, z listą w pasku bocznym; idą za plikiem przy zmianie nazwy i przenoszeniu. |
 | ✏️ **Masowa zmiana nazw** | `F2` przy kilku plikach: szablon `{name}` `{n}` `{date}` `{ext}`, znajdź i zamień, wielkość liter, podgląd na żywo. |
 | 📦 **Kolejka kopiowania** | Pauza i wznawianie, konflikty raz dla wszystkich, ponowienie po błędzie, prędkość, „kto blokuje plik” z zamykaniem programu. |
+| ↩️ **Cofanie i ponawianie** | `Ctrl+Z` cofa przenoszenie, kopiowanie, usuwanie do Kosza i zmiany nazw, `Ctrl+Y` ponawia. |
+| 🧾 **Raport i sprawdzanie kopii** | Po kopiowaniu widać, co pominięto i dlaczego. W ustawieniach (Ogólne) można włączyć porównywanie każdej kopii z oryginałem. |
 | ⚠️ **Konflikty jak w Windows** | Kopiowanie lub przenoszenie na istniejące nazwy pyta o każdy plik (rozmiar i data obu wersji, który nowszy): **Zastąp** (stary do Kosza), **Pomiń**, **Zachowaj oba**, **Tylko nowsze**, plus „zastosuj do wszystkich”. Folder trafiający na folder o tej samej nazwie jest scalany. |
 | 📂 **Wybieranie plików dla innych programów** | Gdy program pokazuje okno „Otwórz / Zapisz jako / Wybierz folder”, `Ctrl+Alt+O` otwiera Sol Explorer w trybie wyboru; wskazany plik (lub kilka z jednego folderu) sam wpisuje się w tamto okno. Bez wstrzykiwania kodu do innych programów, więc bezpieczne także w grach z anty-cheatem. Nie działa z oknami UWP. |
 | 🗜️ **Archiwa** | ZIP, RAR, 7z, tar (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`) oraz `.gz`, `.bz2`, `.xz`, `.zst`: wchodzenie do archiwum dwuklikiem jak do folderu i wypakowywanie z menu prawego przycisku (**Wypakuj tutaj**, **Wypakuj do „nazwa\\”**, do drugiego panelu, **Wypakuj do…**), z paskiem postępu, pauzą i anulowaniem. |
@@ -50,6 +59,7 @@ i uruchamia ponownie. Ręcznie: **Ustawienia → Integracja → Aktualizacje →
 | 📏 **Rozmiary folderów** | Liczone w tle, najpierw dla widocznych wierszy; dyski sieciowe i wymienne na żądanie. |
 | 🎨 **Wygląd** | Kilkanaście motywów (także szklane i OLED), edytor wyglądu i układu, widoki jak w Windows, grupowanie, okienko podglądu. |
 | ⌨️ **Skróty i mysz** | Zgodne z Eksploratorem Windows i do zmiany w ustawieniach; boczne przyciski myszy cofają i idą dalej; wycięte pliki są półprzezroczyste do wklejenia. |
+| ♿ **Klawiatura i czytniki ekranu** | `Tab` przechodzi przez przyciski i pola, a lista, okna i przyciski mają opisy dla Narratora i NVDA. |
 | 🪄 **Integracja z Windows** | Foldery i `Win+E` mogą otwierać Sol Explorer; pełne menu kontekstowe Windows, schowek i przeciąganie do innych programów. |
 
 Wygląd inspirowany [Arke](https://github.com/Koimsurai/Arke), ale to w całości własny kod: nic nie jest skopiowane z Arke.
@@ -57,7 +67,7 @@ Wygląd inspirowany [Arke](https://github.com/Koimsurai/Arke), ale to w całośc
 ## 🚀 Nowe wydanie (dla autora)
 
 1. Podbij `version` w `Cargo.toml` (np. `0.4.2`) i wyślij na `main`.
-2. Workflow **Wydanie** sam zauważy nową wersję, zbuduje program i instalator (Inno Setup),
+2. Workflow **Wydanie** sam zauważy nową wersję, uruchomi wszystkie testy (także integracji z Windows), zbuduje program i instalator (Inno Setup),
    utworzy tag `v0.4.2` i opublikuje wydanie w Releases. Można go też uruchomić ręcznie
    (Actions → Wydanie → Run workflow).
 3. Zainstalowane kopie zaproponują aktualizację same.
@@ -128,6 +138,21 @@ Domyślne, zgodne z systemowym Eksploratorem:
 | Pokaż/ukryj ukryte pliki      | `toggle_hidden`      | Ctrl+H                  |
 | Ustawienia                    | `open_settings`      | Ctrl+,                  |
 | Policz rozmiary folderów      | `compute_sizes`      | Ctrl+Shift+S            |
+| Przywróć zamkniętą kartę      | `reopen_tab`         | Ctrl+Shift+T            |
+| Duplikuj kartę                | `duplicate_tab`      | Ctrl+Shift+K            |
+| Dwa panele                    | `toggle_dual_pane`   | Ctrl+Shift+D            |
+| Kopiuj do drugiego panelu     | `copy_to_other`      | Shift+F5                |
+| Przenieś do drugiego panelu   | `move_to_other`      | Shift+F6                |
+| Szukaj na wszystkich dyskach  | `global_search`      | Ctrl+Shift+F            |
+| Cofnij ostatnią operację      | `undo`               | Ctrl+Z                  |
+| Ponów cofniętą operację       | `redo`               | Ctrl+Y, Ctrl+Shift+Z    |
+| Kopiuj ścieżkę                | `copy_path`          | Ctrl+Shift+C            |
+| Otwórz terminal tutaj         | `open_terminal`      | Ctrl+Shift+O            |
+| Mapa rozmiarów folderu        | `disk_map`           | Ctrl+Shift+M            |
+
+Stałe (nie zmienia się ich w ustawieniach): `Spacja` szybki podgląd, `Enter` otwórz, `Tab` / `Shift+Tab` następny
+i poprzedni przycisk lub pole, `Ctrl` + kółko myszy zmienia wielkość ikon. Przeciąganie z `Ctrl` kopiuje,
+z `Shift` przenosi, z `Alt` tworzy skrót.
 
 Skróty zmienia się w ustawieniach (Ctrl+, → Skróty) albo w pliku `settings.toml`, w sekcji `[keymap]`:
 
@@ -145,7 +170,9 @@ Akcje, których nie ma w pliku, zachowują skróty domyślne.
 - Ustawienia: `%APPDATA%\Eksplorator\settings.toml` (folder ma starą nazwę roboczą projektu)
 - Motywy: `%APPDATA%\Eksplorator\themes\*.toml`
 
-Oba pliki można edytować ręcznie. Uszkodzony `settings.toml` nie blokuje startu: jest przenoszony do
+- Dziennik błędów: `%APPDATA%\Eksplorator\dziennik.txt` (awarie i nieudane operacje; zostaje na tym komputerze)
+
+Ustawienia i motywy można edytować ręcznie. Uszkodzony `settings.toml` nie blokuje startu: jest przenoszony do
 `settings.toml.bak`, aplikacja startuje z ustawieniami domyślnymi i pokazuje ostrzeżenie. Nieznane pola są
 pomijane, brakujące dostają wartości domyślne.
 

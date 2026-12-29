@@ -8,7 +8,7 @@ actions!(
     [
         Copy, Cut, Paste, Delete, DeletePermanent, Rename, NewFolder, NewTab, CloseTab, NextTab,
         PrevTab, Back, Forward, Up, Refresh, FocusPath, FocusFilter, SelectAll, ToggleHidden,
-        OpenSettings, ComputeSizes, ReopenTab, DuplicateTab, ToggleDualPane, CopyToOther, MoveToOther, GlobalSearch, Undo, CopyPath, OpenTerminal, DiskMap,
+        OpenSettings, ComputeSizes, ReopenTab, DuplicateTab, ToggleDualPane, CopyToOther, MoveToOther, GlobalSearch, Undo, Redo, CopyPath, OpenTerminal, DiskMap,
         // fixed (not user-rebindable) list navigation
         MoveUp, MoveDown, ExtendUp, ExtendDown, PageUp, PageDown, First, Last, OpenSelected,
         ClearSelection,
@@ -20,6 +20,9 @@ actions!(ek, [ZoomIn, ZoomOut, ZoomReset, MoveLeft, MoveRight]);
 
 // Space = quick look (list only, so typing a space in a text box is untouched).
 actions!(ek, [QuickLook]);
+
+// Tab / Shift+Tab walk through buttons, boxes and the list.
+actions!(ek, [FocusNext, FocusPrev]);
 
 pub const CONTEXT: &str = "Workspace";
 pub const LIST_CONTEXT: &str = "FileList";
@@ -54,6 +57,7 @@ fn action(a: A) -> Box<dyn Action> {
         A::MoveToOther => Box::new(MoveToOther),
         A::GlobalSearch => Box::new(GlobalSearch),
         A::Undo => Box::new(Undo),
+        A::Redo => Box::new(Redo),
         A::CopyPath => Box::new(CopyPath),
         A::OpenTerminal => Box::new(OpenTerminal),
         A::DiskMap => Box::new(DiskMap),
@@ -82,6 +86,8 @@ pub fn bind(keymap: &Keymap, cx: &mut App) {
     ]);
     let w = Some(CONTEXT);
     cx.bind_keys([
+        KeyBinding::new("tab", FocusNext, w),
+        KeyBinding::new("shift-tab", FocusPrev, w),
         KeyBinding::new("ctrl-=", ZoomIn, w),
         KeyBinding::new("ctrl-+", ZoomIn, w),
         KeyBinding::new("ctrl-shift-=", ZoomIn, w),

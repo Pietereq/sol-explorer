@@ -89,11 +89,39 @@ pub struct Plan {
     /// True when the scan stopped at its limit: the rest is copied with renaming,
     /// which never overwrites anything.
     pub truncated: bool,
+    /// Folders to merge that could not be listed (completely), and why.
+    pub unreadable: Vec<(PathBuf, String)>,
 }
 
 impl Plan {
     pub fn has_merges(&self) -> bool {
         self.groups.len() > 1
+    }
+
+    /// What will be left out, for the report after the operation.
+    pub fn notes(&self, answers: &[Resolution]) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .unreadable
+            .iter()
+            .map(|(p, why)| {
+                let p = p.display();
+                crate::trf!("Nie skopiowano zawartości „{p}”: {why}", "The contents of “{p}” were not copied: {why}")
+            })
+            .collect();
+        if self.truncated {
+            out.push(
+                crate::tr(
+                    "Bardzo dużo elementów: części nazw nie sprawdzono, powtórzone dostały numer w nazwie",
+                    "Very many items: some names were not checked, repeated ones got a number in their name",
+                )
+                .into(),
+            );
+        }
+        for (c, _) in self.clashes.iter().zip(answers).filter(|(_, a)| **a == Resolution::Skip) {
+            let p = c.src.display();
+            out.push(crate::trf!("Pominięto (już jest w folderze docelowym): „{p}”", "Skipped (already in the destination): “{p}”"));
+        }
+        out
     }
 }
 
@@ -137,14 +165,17 @@ fn scan_into(plan: &mut Plan, sources: &[PathBuf], dest: &Path, budget: &mut usi
                 items.push(Item::Plain(src.clone()));
                 continue;
             }
-            let children: Vec<PathBuf> = match std::fs::read_dir(src) {
-                Ok(rd) => {
-                    let mut v: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-                    v.sort();
-                    v
+            let mut children: Vec<PathBuf> = Vec::new();
+            let listed = std::fs::read_dir(src).and_then(|rd| {
+                for e in rd {
+                    children.push(e?.path());
                 }
-                Err(_) => Vec::new(),
-            };
+                Ok(())
+            });
+            if let Err(e) = listed {
+                plan.unreadable.push((src.clone(), e.to_string()));
+            }
+            children.sort();
             let group = plan.groups.len();
             plan.groups.push(Group { dest: target.clone(), items: Vec::new() });
             let sub = scan_into(plan, &children, &target, budget);
@@ -159,34 +190,23 @@ fn scan_into(plan: &mut Plan, sources: &[PathBuf], dest: &Path, budget: &mut usi
 }
 
 /// The operations that carry out `plan` once every clash has an answer
-/// (`answers[i]` is for `plan.clashes[i]`). The replaced items are recycled first, in
-/// one operation; each group is one copy/move; after a merged move, emptied source
-/// folders are removed.
+/// (`answers[i]` is for `plan.clashes[i]`): per folder one copy/move and one
+/// replace; after a merged move, emptied source folders are removed.
 pub fn expand(kind: &OpKind, plan: &Plan, answers: &[Resolution]) -> Vec<Op> {
     let answer = |i: usize| answers.get(i).copied().unwrap_or(Resolution::KeepBoth);
-    let recycle: Vec<PathBuf> = plan
-        .clashes
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| answer(*i) == Resolution::Replace)
-        .map(|(_, c)| c.target.clone())
-        .collect();
     let mut ops = Vec::new();
-    if !recycle.is_empty() {
-        ops.push(Op { kind: OpKind::Recycle, sources: recycle, dest: None });
-    }
     let moving = matches!(kind, OpKind::Move);
     let mut emptied: Vec<(PathBuf, PathBuf)> = Vec::new(); // (source folder, destination folder)
-    for (gi, g) in plan.groups.iter().enumerate() {
-        let mut sources = Vec::new();
+    for g in &plan.groups {
+        let (mut sources, mut replacing) = (Vec::new(), Vec::new());
         for it in &g.items {
             match it {
                 Item::Plain(p) => sources.push(p.clone()),
-                Item::Clash(i) => {
-                    if answer(*i) != Resolution::Skip {
-                        sources.push(plan.clashes[*i].src.clone());
-                    }
-                }
+                Item::Clash(i) => match answer(*i) {
+                    Resolution::Skip => {}
+                    Resolution::KeepBoth => sources.push(plan.clashes[*i].src.clone()),
+                    Resolution::Replace => replacing.push(plan.clashes[*i].src.clone()),
+                },
                 Item::Merge { src, group } => {
                     if moving {
                         emptied.push((src.clone(), plan.groups[*group].dest.clone()));
@@ -197,7 +217,9 @@ pub fn expand(kind: &OpKind, plan: &Plan, answers: &[Resolution]) -> Vec<Op> {
         if !sources.is_empty() {
             ops.push(Op { kind: kind.clone(), sources, dest: Some(g.dest.clone()) });
         }
-        let _ = gi;
+        if !replacing.is_empty() {
+            ops.push(Op { kind: OpKind::Replace { moving }, sources: replacing, dest: Some(g.dest.clone()) });
+        }
     }
     // Deepest folders first, so parents are empty by the time they are tried.
     emptied.sort_by_key(|(s, _)| std::cmp::Reverse(s.components().count()));
@@ -302,13 +324,13 @@ mod tests {
     }
 
     #[test]
-    fn expand_replace_recycles_the_old_file_then_copies_everything() {
+    fn expand_replace_is_an_operation_of_its_own() {
         let (_t, s, d) = fixture();
         let p = scan(&srcs(&s, &["a.txt", "n.txt"]), &d, 1000);
         let ops = expand(&OpKind::Copy, &p, &[Resolution::Replace]);
         assert_eq!(ops.len(), 2);
-        assert_eq!(ops[0], Op { kind: OpKind::Recycle, sources: vec![d.join("a.txt")], dest: None });
-        assert_eq!(ops[1], Op { kind: OpKind::Copy, sources: srcs(&s, &["a.txt", "n.txt"]), dest: Some(d.clone()) });
+        assert_eq!(ops[0], Op { kind: OpKind::Copy, sources: srcs(&s, &["n.txt"]), dest: Some(d.clone()) });
+        assert_eq!(ops[1], Op { kind: OpKind::Replace { moving: false }, sources: srcs(&s, &["a.txt"]), dest: Some(d.clone()) });
     }
 
     #[test]
@@ -334,8 +356,8 @@ mod tests {
         let (_t, s, d) = fixture();
         let p = scan(&srcs(&s, &["sub"]), &d, 1000);
         let ops = expand(&OpKind::Copy, &p, &[Resolution::Replace]);
-        assert_eq!(ops[0], Op { kind: OpKind::Recycle, sources: vec![d.join("sub/c.txt")], dest: None });
-        assert_eq!(ops[1], Op { kind: OpKind::Copy, sources: srcs(&s, &["sub/c.txt", "sub/d.txt"]), dest: Some(d.join("sub")) });
+        assert_eq!(ops[0], Op { kind: OpKind::Copy, sources: srcs(&s, &["sub/d.txt"]), dest: Some(d.join("sub")) });
+        assert_eq!(ops[1], Op { kind: OpKind::Replace { moving: false }, sources: srcs(&s, &["sub/c.txt"]), dest: Some(d.join("sub")) });
         assert_eq!(ops.len(), 2, "a copy has nothing to clean up");
     }
 
@@ -368,5 +390,38 @@ mod tests {
         assert_eq!(c(Some(t0), Some(t1)).if_newer(), Resolution::Skip);
         assert_eq!(c(Some(t0), Some(t0)).if_newer(), Resolution::Skip);
         assert_eq!(c(None, Some(t0)).age(), Age::Unknown);
+    }
+
+    /// A folder nobody can list (Windows: access denied for the current user).
+    #[cfg(windows)]
+    struct Locked(PathBuf);
+    #[cfg(windows)]
+    impl Locked {
+        fn new(p: PathBuf) -> Self {
+            let who = std::env::var("USERNAME").unwrap();
+            let ok = std::process::Command::new("icacls").arg(&p).args(["/deny", &format!("{who}:(RX)")]).output().unwrap();
+            assert!(ok.status.success() && fs::read_dir(&p).is_err());
+            Locked(p)
+        }
+    }
+    #[cfg(windows)]
+    impl Drop for Locked {
+        fn drop(&mut self) {
+            let who = std::env::var("USERNAME").unwrap();
+            let _ = std::process::Command::new("icacls").arg(&self.0).args(["/remove:d", &who]).output();
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_folder_that_cannot_be_read_is_reported_not_silently_left_out() {
+        let (_t, s, d) = fixture();
+        write(&s.join("sub/tajne/v.txt"), "v");
+        fs::create_dir_all(d.join("sub/tajne")).unwrap();
+        let _locked = Locked::new(s.join("sub").join("tajne"));
+        let p = scan(&srcs(&s, &["sub"]), &d, 1000);
+        assert_eq!(p.unreadable.len(), 1, "{p:?}");
+        assert!(p.unreadable[0].0.ends_with("tajne"));
+        assert!(p.notes(&[Resolution::Skip]).iter().any(|n| n.contains("tajne")));
     }
 }

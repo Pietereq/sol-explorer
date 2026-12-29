@@ -8,37 +8,38 @@ use gpui::{AnyElement, Context, KeyDownEvent, SharedString, Window, div, prelude
 /// Polish label of an action.
 pub fn action_label(a: Action) -> &'static str {
     match a {
-        Action::Copy => "Kopiuj",
-        Action::Cut => "Wytnij",
-        Action::Paste => "Wklej",
-        Action::Delete => "Usuń do Kosza",
-        Action::DeletePermanent => "Usuń trwale",
-        Action::Rename => "Zmień nazwę",
-        Action::NewFolder => "Nowy folder",
-        Action::NewTab => "Nowa karta",
-        Action::CloseTab => "Zamknij kartę",
-        Action::NextTab => "Następna karta",
-        Action::PrevTab => "Poprzednia karta",
-        Action::Back => "Wstecz",
-        Action::Forward => "Dalej",
-        Action::Up => "Folder nadrzędny",
-        Action::Refresh => "Odśwież",
-        Action::FocusPath => "Edytuj ścieżkę",
-        Action::FocusFilter => "Filtruj",
-        Action::SelectAll => "Zaznacz wszystko",
-        Action::ToggleHidden => "Pokaż/ukryj ukryte pliki",
-        Action::OpenSettings => "Ustawienia",
-        Action::ComputeSizes => "Oblicz rozmiary folderów",
-        Action::ReopenTab => "Przywróć zamkniętą kartę",
-        Action::DuplicateTab => "Duplikuj kartę",
-        Action::ToggleDualPane => "Dwa panele",
-        Action::CopyToOther => "Kopiuj do drugiego panelu",
-        Action::MoveToOther => "Przenieś do drugiego panelu",
-        Action::GlobalSearch => "Szukaj na całym komputerze",
-        Action::Undo => "Cofnij ostatnią operację",
-        Action::CopyPath => "Kopiuj ścieżkę",
-        Action::OpenTerminal => "Otwórz terminal tutaj",
-        Action::DiskMap => "Mapa rozmiarów folderu",
+        Action::Copy => ek_core::tr("Kopiuj", "Copy"),
+        Action::Cut => ek_core::tr("Wytnij", "Cut"),
+        Action::Paste => ek_core::tr("Wklej", "Paste"),
+        Action::Delete => ek_core::tr("Usuń do Kosza", "Delete to Recycle Bin"),
+        Action::DeletePermanent => ek_core::tr("Usuń trwale", "Delete permanently"),
+        Action::Rename => ek_core::tr("Zmień nazwę", "Rename"),
+        Action::NewFolder => ek_core::tr("Nowy folder", "New folder"),
+        Action::NewTab => ek_core::tr("Nowa karta", "New tab"),
+        Action::CloseTab => ek_core::tr("Zamknij kartę", "Close tab"),
+        Action::NextTab => ek_core::tr("Następna karta", "Next tab"),
+        Action::PrevTab => ek_core::tr("Poprzednia karta", "Previous tab"),
+        Action::Back => ek_core::tr("Wstecz", "Back"),
+        Action::Forward => ek_core::tr("Dalej", "Forward"),
+        Action::Up => ek_core::tr("Folder nadrzędny", "Parent folder"),
+        Action::Refresh => ek_core::tr("Odśwież", "Refresh"),
+        Action::FocusPath => ek_core::tr("Edytuj ścieżkę", "Edit the path"),
+        Action::FocusFilter => ek_core::tr("Filtruj", "Filter"),
+        Action::SelectAll => ek_core::tr("Zaznacz wszystko", "Select all"),
+        Action::ToggleHidden => ek_core::tr("Pokaż/ukryj ukryte pliki", "Show/hide hidden files"),
+        Action::OpenSettings => ek_core::tr("Ustawienia", "Settings"),
+        Action::ComputeSizes => ek_core::tr("Oblicz rozmiary folderów", "Calculate folder sizes"),
+        Action::ReopenTab => ek_core::tr("Przywróć zamkniętą kartę", "Reopen closed tab"),
+        Action::DuplicateTab => ek_core::tr("Duplikuj kartę", "Duplicate tab"),
+        Action::ToggleDualPane => ek_core::tr("Dwa panele", "Two panes"),
+        Action::CopyToOther => ek_core::tr("Kopiuj do drugiego panelu", "Copy to the other pane"),
+        Action::MoveToOther => ek_core::tr("Przenieś do drugiego panelu", "Move to the other pane"),
+        Action::GlobalSearch => ek_core::tr("Szukaj na całym komputerze", "Search the whole computer"),
+        Action::Undo => ek_core::tr("Cofnij ostatnią operację", "Undo last operation"),
+        Action::Redo => ek_core::tr("Ponów cofniętą operację", "Redo undone operation"),
+        Action::CopyPath => ek_core::tr("Kopiuj ścieżkę", "Copy path"),
+        Action::OpenTerminal => ek_core::tr("Otwórz terminal tutaj", "Open terminal here"),
+        Action::DiskMap => ek_core::tr("Mapa rozmiarów folderu", "Folder size map"),
     }
 }
 
@@ -139,8 +140,8 @@ impl SettingsPage {
 
     pub(super) fn render_shortcuts(&mut self, s: &Settings, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let mut out: Vec<AnyElement> = Vec::new();
-        out.push(heading("Skróty klawiszowe", t));
-        out.push(note("„Zmień”, naciśnij nową kombinację, potem Enter lub „Zatwierdź”. Esc anuluje.", t));
+        out.push(heading(ek_core::tr("Skróty klawiszowe", "Keyboard shortcuts"), t));
+        out.push(note(ek_core::tr("„Zmień”, naciśnij nową kombinację, potem Enter lub „Zatwierdź”. Esc anuluje.", "Press “Change”, the new combination, then Enter or “Confirm”. Esc cancels."), t));
         for (i, action) in Action::ALL.into_iter().enumerate() {
             let keys = s.keymap.keys_for(action);
             let shown = if keys.is_empty() { "—".to_string() } else { keys.iter().map(|k| pretty(k)).collect::<Vec<_>>().join(", ") };
@@ -156,7 +157,7 @@ impl SettingsPage {
                 .child(div().w(px(240.)).flex_none().child(action_label(action)));
             match capturing {
                 Some(cap) => {
-                    let text = cap.keys.as_deref().map(pretty).unwrap_or_else(|| "Naciśnij skrót…".into());
+                    let text = cap.keys.as_deref().map(pretty).unwrap_or_else(|| ek_core::tr("Naciśnij skrót…", "Press a shortcut…").into());
                     let conflict = cap.keys.as_deref().and_then(|k| s.keymap.conflict(k)).filter(|&a| a != action);
                     r = r
                         .child(
@@ -176,24 +177,26 @@ impl SettingsPage {
                                 .child(text),
                         )
                         .child(
-                            choice("set-capture-ok", "Zatwierdź", true, t)
+                            choice("set-capture-ok", ek_core::tr("Zatwierdź", "Confirm"), true, t)
                                 .when(cap.keys.is_none(), |b| super::disabled(b))
                                 .on_click(cx.listener(|p, _, w, cx| p.apply_capture(w, cx))),
                         )
-                        .child(button("set-capture-cancel", "Anuluj", t).on_click(cx.listener(|p, _, w, cx| p.end_capture(w, cx))))
+                        .child(button("set-capture-cancel", ek_core::tr("Anuluj", "Cancel"), t).on_click(cx.listener(|p, _, w, cx| p.end_capture(w, cx))))
                         .when_some(conflict, |d, other| {
-                            d.child(div().text_color(t.danger).child(format!("Zajęty przez: {} (zostanie mu odebrany)", action_label(other))))
+                            d.child(div().text_color(t.danger).child(ek_core::trf!("Zajęty przez: {} (zostanie mu odebrany)", "Used by: {} (it will lose it)", action_label(other))))
                         });
                 }
                 None => {
                     r = r
                         .child(div().w(px(180.)).flex_none().text_color(if keys.is_empty() { t.text_muted } else { t.text }).child(shown))
                         .child(
-                            button(SharedString::from(format!("set-key-change-{i}")), "Zmień", t)
+                            button(SharedString::from(format!("set-key-change-{i}")), ek_core::tr("Zmień", "Change"), t)
+                                .aria_label(ek_core::trf!("Zmień skrót: {}", "Change shortcut: {}", action_label(action)))
                                 .on_click(cx.listener(move |p, _, w, cx| p.start_capture(action, w, cx))),
                         )
                         .child({
-                            let b = button(SharedString::from(format!("set-key-clear-{i}")), "Wyczyść", t);
+                            let b = button(SharedString::from(format!("set-key-clear-{i}")), ek_core::tr("Wyczyść", "Clear"), t)
+                                .aria_label(ek_core::trf!("Wyczyść skrót: {}", "Clear shortcut: {}", action_label(action)));
                             if keys.is_empty() {
                                 super::disabled(b)
                             } else {
@@ -207,7 +210,7 @@ impl SettingsPage {
         out.push(
             div()
                 .pt(t.spacing)
-                .child(button("set-keys-reset", "Przywróć domyślne skróty", t).on_click(cx.listener(|p, _, w, cx| {
+                .child(button("set-keys-reset", ek_core::tr("Przywróć domyślne skróty", "Restore default shortcuts"), t).on_click(cx.listener(|p, _, w, cx| {
                     p.capture = None;
                     p.edit(cx, |s| s.keymap = Keymap::default());
                     p.focus.focus(w, cx);

@@ -101,7 +101,7 @@ fn decompress(file: &Path, comp: Comp) -> io::Result<Box<dyn io::Read>> {
 fn lib_err(e: impl std::fmt::Display) -> io::Error {
     let t = e.to_string();
     if t.to_lowercase().contains("password") {
-        io::Error::other("Archiwum jest chronione hasłem")
+        io::Error::other(crate::tr("Archiwum jest chronione hasłem", "The archive is protected with a password"))
     } else {
         io::Error::other(t)
     }
@@ -111,10 +111,10 @@ fn lib_err(e: impl std::fmt::Display) -> io::Error {
 fn rar_err(e: unrar::error::UnrarError) -> io::Error {
     use unrar::error::Code;
     match e.code {
-        Code::MissingPassword | Code::BadPassword => io::Error::other("Archiwum jest chronione hasłem"),
-        Code::BadArchive | Code::UnknownFormat => io::Error::other("To nie jest poprawne archiwum RAR"),
-        Code::BadData => io::Error::other("Archiwum jest uszkodzone"),
-        _ => io::Error::other(format!("Błąd RAR: {e}")),
+        Code::MissingPassword | Code::BadPassword => io::Error::other(crate::tr("Archiwum jest chronione hasłem", "The archive is protected with a password")),
+        Code::BadArchive | Code::UnknownFormat => io::Error::other(crate::tr("To nie jest poprawne archiwum RAR", "This is not a valid RAR archive")),
+        Code::BadData => io::Error::other(crate::tr("Archiwum jest uszkodzone", "The archive is damaged")),
+        _ => io::Error::other(crate::trf!("Błąd RAR: {e}", "RAR error: {e}")),
     }
 }
 
@@ -143,6 +143,51 @@ fn dos_time(t: u32) -> Option<SystemTime> {
     (s > 0).then(|| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(s as u64))
 }
 
+/// Like [`dos_time`], as the real moment (it is stored in local time).
+fn dos_time_local(t: u32) -> Option<SystemTime> {
+    let (date, time) = (t >> 16, t & 0xffff);
+    let part = |v: u32| v as u8;
+    local_time(1980 + (date >> 9) as u16, part((date >> 5) & 15), part(date & 31), part(time >> 11), part((time >> 5) & 63), part((time & 31) * 2))
+}
+
+/// A local date and time, with the daylight saving rule that applied on that day.
+fn local_time(y: u16, m: u8, d: u8, hh: u8, mm: u8, ss: u8) -> Option<SystemTime> {
+    if m == 0 || d == 0 {
+        return None;
+    }
+    #[cfg(windows)]
+    let (y, m, d, hh, mm, ss) = {
+        use windows::Win32::Foundation::SYSTEMTIME;
+        use windows::Win32::System::Time::TzSpecificLocalTimeToSystemTime;
+        let w = |v: u8| v as u16;
+        let local = SYSTEMTIME { wYear: y, wMonth: w(m), wDay: w(d), wHour: w(hh), wMinute: w(mm), wSecond: w(ss), ..Default::default() };
+        let mut utc = SYSTEMTIME::default();
+        unsafe { TzSpecificLocalTimeToSystemTime(None, &local, &mut utc) }.ok()?;
+        (utc.wYear, utc.wMonth as u8, utc.wDay as u8, utc.wHour as u8, utc.wMinute as u8, utc.wSecond as u8)
+    };
+    let s = unix_secs(y as i64, m as u32, d as u32, hh as u32, mm as u32, ss as u32);
+    (s > 0).then(|| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(s as u64))
+}
+
+/// Windows' "came from the internet" mark of a file (`Zone.Identifier` stream).
+fn download_mark(file: &Path) -> Option<Vec<u8>> {
+    if cfg!(windows) { std::fs::read(mark_path(file)).ok() } else { None }
+}
+
+/// Passed on to what is taken out of a downloaded archive, so Windows still warns
+/// before running it. Best effort: FAT drives cannot store it.
+fn set_download_mark(file: &Path, mark: Option<&[u8]>) {
+    if let Some(m) = mark {
+        let _ = std::fs::write(mark_path(file), m);
+    }
+}
+
+fn mark_path(file: &Path) -> PathBuf {
+    let mut p = crate::long_path(file).into_os_string();
+    p.push(":Zone.Identifier");
+    p.into()
+}
+
 fn list_tar(file: &Path, comp: Comp) -> io::Result<Vec<ArcItem>> {
     let mut a = tar::Archive::new(decompress(file, comp)?);
     let mut out = Vec::new();
@@ -164,14 +209,23 @@ fn single_item(file: &Path) -> ArcItem {
     ArcItem { path: stem_name(file), is_dir: false, size: 0, modified }
 }
 
-/// Counts bytes read through it (progress).
+/// Counts bytes read through it (progress), and pauses or stops in mid-file.
 struct Counted<'a, R> {
     inner: R,
     done: &'a AtomicU64,
+    cancel: &'a CancelToken,
+}
+
+/// Not `ErrorKind::Interrupted`: `io::copy` would simply try again.
+fn cancelled() -> io::Error {
+    io::Error::other(crate::tr("Anulowano", "Cancelled"))
 }
 
 impl<R: io::Read> io::Read for Counted<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.checkpoint() {
+            return Err(cancelled());
+        }
         let n = self.inner.read(buf)?;
         self.done.fetch_add(n as u64, Ordering::Relaxed);
         Ok(n)
@@ -206,7 +260,7 @@ pub fn list(file: &Path, local_offset_secs: i32) -> io::Result<Vec<ArcItem>> {
 
 /// An error that a password would solve.
 pub fn needs_password(error: &str) -> bool {
-    error.contains("hasłem")
+    error.contains("hasłem") || error.contains("password")
 }
 
 /// [`list`] for archives that hide even their names behind a password (7z, RAR).
@@ -217,7 +271,7 @@ pub fn list_with(file: &Path, local_offset_secs: i32, password: Option<&str>) ->
         Some(Format::Rar) => list_rar(file, password)?,
         Some(Format::Tar(c)) => list_tar(file, c)?,
         Some(Format::Single(_)) => vec![single_item(file)],
-        None => return Err(io::Error::other("To nie jest obsługiwane archiwum")),
+        None => return Err(io::Error::other(crate::tr("To nie jest obsługiwane archiwum", "This archive type is not supported"))),
     };
     let mut all: BTreeMap<String, ArcItem> = BTreeMap::new();
     for it in raw {
@@ -357,7 +411,8 @@ pub fn extract_with(
 ) -> io::Result<Vec<PathBuf>> {
     let names = top_names(inners, dest);
     let tops: Vec<PathBuf> = names.iter().map(|(_, n)| dest.join(n)).collect();
-    let write = |name: &str, is_dir: bool, data: &mut dyn io::Read| -> io::Result<()> {
+    let mark = download_mark(file);
+    let write = |name: &str, is_dir: bool, modified: Option<SystemTime>, data: &mut dyn io::Read| -> io::Result<()> {
         let Some(t) = target_for(name, &names, dest) else { return Ok(()) };
         if is_dir {
             return std::fs::create_dir_all(&t);
@@ -367,15 +422,19 @@ pub fn extract_with(
         }
         let t = free_path(t);
         let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&t)?;
-        if let Err(e) = io::copy(&mut Counted { inner: data, done }, &mut out) {
+        if let Err(e) = io::copy(&mut Counted { inner: data, done, cancel }, &mut out) {
             // Don't leave a cut-off file behind.
             drop(out);
             let _ = std::fs::remove_file(&t);
             return Err(e);
         }
+        // The mark first: writing it changes the date.
+        set_download_mark(&t, mark.as_deref());
+        if let Some(m) = modified {
+            let _ = out.set_modified(m);
+        }
         Ok(())
     };
-    let cancelled = || io::Error::new(io::ErrorKind::Interrupted, "Anulowano");
     let sevenz_password = || password.map_or_else(sevenz_rust2::Password::empty, sevenz_rust2::Password::from);
     match format_of(file) {
         Some(Format::Zip) => {
@@ -391,7 +450,8 @@ pub fn extract_with(
                 .map_err(lib_err)?;
                 let Some(name) = f.name().ok().and_then(|n| clean(&n)) else { continue };
                 let is_dir = f.is_dir();
-                write(&name, is_dir, &mut f)?;
+                let modified = f.last_modified().and_then(|t| local_time(t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second()));
+                write(&name, is_dir, modified, &mut f)?;
             }
         }
         Some(Format::SevenZ) => {
@@ -402,8 +462,9 @@ pub fn extract_with(
                     failed = Some(cancelled());
                     return Ok(false);
                 }
+                let modified = e.has_last_modified_date.then(|| SystemTime::from(e.last_modified_date()));
                 if let Some(name) = clean(e.name()) {
-                    if let Err(err) = write(&name, e.is_directory(), data) {
+                    if let Err(err) = write(&name, e.is_directory(), modified, data) {
                         failed = Some(err);
                         return Ok(false);
                     }
@@ -437,7 +498,13 @@ pub fn extract_with(
                             std::fs::create_dir_all(p)?;
                         }
                         let size = e.unpacked_size;
-                        let next = h.extract_to(free_path(t)).map_err(rar_err)?;
+                        let t = free_path(t);
+                        let modified = dos_time_local(e.file_time);
+                        let next = h.extract_to(&t).map_err(rar_err)?;
+                        set_download_mark(&t, mark.as_deref());
+                        if let (Some(m), Ok(f)) = (modified, std::fs::OpenOptions::new().write(true).open(&t)) {
+                            let _ = f.set_modified(m);
+                        }
                         done.fetch_add(size, Ordering::Relaxed);
                         next
                     }
@@ -457,16 +524,17 @@ pub fn extract_with(
                     continue; // links and devices are not written
                 }
                 let Some(name) = clean(&String::from_utf8_lossy(&e.path_bytes())) else { continue };
-                write(&name, kind.is_dir(), &mut e)?;
+                let modified = e.header().mtime().ok().filter(|&t| t > 0).map(|t| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(t));
+                write(&name, kind.is_dir(), modified, &mut e)?;
             }
         }
         Some(Format::Single(c)) => {
             let name = stem_name(file);
             if target_for(&name, &names, dest).is_some() {
-                write(&name, false, &mut decompress(file, c)?)?;
+                write(&name, false, single_item(file).modified, &mut decompress(file, c)?)?;
             }
         }
-        None => return Err(io::Error::other("To nie jest obsługiwane archiwum")),
+        None => return Err(io::Error::other(crate::tr("To nie jest obsługiwane archiwum", "This archive type is not supported"))),
     }
     // Folders without entries of their own (only implied by paths).
     for t in &tops {
@@ -489,7 +557,7 @@ pub fn create_zip(sources: &[PathBuf], target: &Path, cancel: &CancelToken, done
         done: &AtomicU64,
     ) -> io::Result<()> {
         if cancel.checkpoint() {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "Anulowano"));
+            return Err(cancelled());
         }
         let meta = std::fs::symlink_metadata(p)?;
         // Links are left out: following them could pack half the disk, or loop.
@@ -506,7 +574,7 @@ pub fn create_zip(sources: &[PathBuf], target: &Path, cancel: &CancelToken, done
         } else {
             let data = std::fs::File::open(p)?;
             w.start_file(name, opt).map_err(io::Error::other)?;
-            io::copy(&mut Counted { inner: data, done }, w)?;
+            io::copy(&mut Counted { inner: data, done, cancel }, w)?;
         }
         Ok(())
     }
@@ -778,5 +846,50 @@ mod tests {
 
         assert_eq!(clean("a\\\\b/../c"), None);
         assert_eq!(clean("./a//b/"), Some("a/b".into()));
+    }
+
+    #[test]
+    fn extracted_files_keep_their_dates() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("pack.tar");
+        std::fs::write(&f, tar_bytes()).unwrap();
+        extract(&f, &["top.txt".into()], d.path(), &CancelToken::new(), &AtomicU64::new(0)).unwrap();
+        let m = std::fs::metadata(d.path().join("top.txt")).unwrap().modified().unwrap();
+        assert_eq!(m.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs(), 1_700_000_000);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn files_from_a_downloaded_archive_stay_marked_as_downloaded() {
+        let d = tempfile::tempdir().unwrap();
+        let zip = make_zip(d.path());
+        let mark = "[ZoneTransfer]\r\nZoneId=3\r\n";
+        std::fs::write(format!("{}:Zone.Identifier", zip.display()), mark).unwrap();
+        let out = d.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        extract(&zip, &["docs".into()], &out, &CancelToken::new(), &AtomicU64::new(0)).unwrap();
+        let got = std::fs::read_to_string(format!("{}:Zone.Identifier", out.join("docs").join("a.txt").display()));
+        assert_eq!(got.unwrap(), mark);
+    }
+
+    #[test]
+    fn cancelling_stops_in_the_middle_of_a_big_file() {
+        let d = tempfile::tempdir().unwrap();
+        let big = d.path().join("big.bin");
+        std::fs::File::create(&big).unwrap().set_len(400 << 20).unwrap();
+        let zip = d.path().join("big.zip");
+        let (cancel, done) = (CancelToken::new(), std::sync::Arc::new(AtomicU64::new(0)));
+        let (c, n) = (cancel.clone(), done.clone());
+        let h = std::thread::spawn(move || {
+            while n.load(Ordering::Relaxed) == 0 {
+                std::hint::spin_loop();
+            }
+            c.cancel();
+        });
+        let r = create_zip(std::slice::from_ref(&big), &zip, &cancel, &done);
+        h.join().unwrap();
+        assert!(r.is_err(), "packing went on to the end");
+        assert!(done.load(Ordering::Relaxed) < 400 << 20);
+        assert!(!zip.exists());
     }
 }

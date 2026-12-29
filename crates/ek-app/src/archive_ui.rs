@@ -135,7 +135,7 @@ impl Workspace {
             return false; // a folder inside: plain navigation to its virtual path
         }
         let dest = temp_dir_for(&file);
-        let label = format!("Otwieranie z „{}”", file_label(&file));
+        let label = ek_core::trf!("Otwieranie z „{}”", "Opening from “{}”", file_label(&file));
         self.run_archive_job(ExtractRun::new(file, vec![inner], dest, Then::Open), label, cx);
         true
     }
@@ -152,6 +152,9 @@ impl Workspace {
             finished_at: None,
             error: None,
             op: ek_core::Op { kind: ek_core::OpKind::Copy, sources: vec![run.file.clone()], dest: Some(run.dest.clone()) },
+            ops: Vec::new(),
+            skipped: 0,
+            issues: Vec::new(),
             started_at: Instant::now(),
             paused: false,
             lockers: Vec::new(),
@@ -218,7 +221,7 @@ impl Workspace {
                             let steps = out.iter().map(|p| ek_core::undo::Step::Recycle(p.clone())).collect();
                             ws.undo.push(group, &label, steps);
                         }
-                        ws.finish_job(id, None, reload, cx);
+                        ws.finish_job(id, None, reload, Vec::new(), cx);
                         match run.then {
                             Then::Nothing => {}
                             Then::Open => {
@@ -237,7 +240,7 @@ impl Workspace {
                         ws.job_list.retain(|j| j.id != id);
                         ws.ask_password(crate::tools::PasswordFor::Job(run, label), None, cx);
                     }
-                    Err(e) => ws.finish_job(id, Some(if cancelled { "Anulowano".into() } else { e.to_string() }), reload, cx),
+                    Err(e) => ws.finish_job(id, Some(if cancelled { ek_core::tr("Anulowano", "Cancelled").into() } else { e.to_string() }), reload, Vec::new(), cx),
                 }
             });
         }));
@@ -259,7 +262,7 @@ impl Workspace {
                         ws.ask_password(crate::tools::PasswordFor::Archive { file: a, dest, own_folder }, None, cx);
                         return;
                     }
-                    Err(e) => return ws.warn(format!("Nie można otworzyć „{}”: {e}", file_label(&a)), cx),
+                    Err(e) => return ws.warn(ek_core::trf!("Nie można otworzyć „{}”: {e}", "Cannot open “{}”: {e}", file_label(&a)), cx),
                 };
                 let top = ek_core::archive::whole(&items);
                 let wrap = own_folder.unwrap_or_else(|| {
@@ -267,7 +270,7 @@ impl Workspace {
                     ek_core::archive::needs_own_folder(&items) || top.first().is_some_and(|t| dest.join(t).exists())
                 });
                 let target = if wrap { dest.join(ek_core::unique_name(&dest, &ek_core::archive::stem_name(&a))) } else { dest };
-                let label = format!("Wypakowywanie „{}”", file_label(&a));
+                let label = ek_core::trf!("Wypakowywanie „{}”", "Extracting “{}”", file_label(&a));
                 let mut run = ExtractRun::new(a, top, target, Then::Nothing);
                 run.password = password;
                 ws.run_archive_job(run, label, cx);
@@ -292,7 +295,7 @@ impl Workspace {
             return false;
         }
         let Some((file, inners)) = self.selected_in_archive() else { return true };
-        let label = format!("Kopiowanie z „{}”", file_label(&file));
+        let label = ek_core::trf!("Kopiowanie z „{}”", "Copying from “{}”", file_label(&file));
         let dest = temp_dir_for(&file);
         self.run_archive_job(ExtractRun::new(file, inners, dest, Then::Clipboard), label, cx);
         true
@@ -302,7 +305,7 @@ impl Workspace {
     /// `None` decides per archive (one item inside goes straight in, see "Wypakuj tutaj").
     pub fn extract_to(&mut self, dest: PathBuf, own_folder: Option<bool>, cx: &mut Context<Self>) {
         if let Some((file, inners)) = self.selected_in_archive() {
-            let label = format!("Wypakowywanie z „{}”", file_label(&file));
+            let label = ek_core::trf!("Wypakowywanie z „{}”", "Extracting from “{}”", file_label(&file));
             self.run_archive_job(ExtractRun::new(file, inners, dest, Then::Nothing), label, cx);
             return;
         }
@@ -314,7 +317,7 @@ impl Workspace {
     /// "Wypakuj do…": ask for a folder (Windows dialog), then extract there.
     pub fn extract_pick(&mut self, cx: &mut Context<Self>) {
         let start = Some(self.current_dir()).filter(|d| !d.as_os_str().is_empty() && !ek_core::virt::is_virtual(d));
-        let task = cx.background_spawn(async move { ek_shell::pick::pick_folder("Wypakuj do folderu", start.as_deref()) });
+        let task = cx.background_spawn(async move { ek_shell::pick::pick_folder(ek_core::tr("Wypakuj do folderu", "Extract to folder"), start.as_deref()) });
         self._bg.push(cx.spawn(async move |this, cx| {
             if let Some(dest) = task.await {
                 let _ = this.update(cx, |ws, cx| ws.extract_to(dest, None, cx));
@@ -357,7 +360,7 @@ impl Workspace {
     /// Two panes: compare their folders.
     pub fn compare_panes(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.dual else {
-            self.warnings.push("Włącz dwa panele (Ctrl+Shift+D), żeby porównać ich foldery.".into());
+            self.warnings.push(ek_core::tr("Włącz dwa panele (Ctrl+Shift+D), żeby porównać ich foldery.", "Turn on two panes (Ctrl+Shift+D) to compare their folders.").into());
             cx.notify();
             return;
         };
@@ -391,7 +394,7 @@ impl Workspace {
 /// Location of a search box hit relative to the open folder ("Ten folder" for its own items).
 pub fn deep_note(dir: &Path, parent: &Path) -> String {
     match parent.strip_prefix(dir) {
-        Ok(rel) if rel.as_os_str().is_empty() => "Ten folder".into(),
+        Ok(rel) if rel.as_os_str().is_empty() => ek_core::tr("Ten folder", "This folder").into(),
         Ok(rel) => rel.to_string_lossy().into_owned(),
         Err(_) => parent.to_string_lossy().into_owned(),
     }
@@ -427,12 +430,15 @@ mod tests {
 
 // ---------- context menu entries ----------
 
+use crate::a11y::Accessible;
 use crate::theme::Tokens;
 use gpui::{AnyElement, SharedString, div, prelude::*, px};
 
 fn menu_item(id: &'static str, label: impl Into<SharedString>, t: &Tokens) -> gpui::Stateful<gpui::Div> {
+    let label = label.into();
     div()
         .id(id)
+        .control(gpui::Role::MenuItem, label.clone(), t)
         .px(t.spacing)
         .h(t.row_height)
         .flex()
@@ -440,7 +446,7 @@ fn menu_item(id: &'static str, label: impl Into<SharedString>, t: &Tokens) -> gp
         .rounded(t.radius / 1.5)
         .cursor_pointer()
         .hover(|s| s.bg(t.hover))
-        .child(label.into())
+        .child(label)
 }
 
 impl Workspace {
@@ -452,7 +458,7 @@ impl Workspace {
         if in_archive || archives {
             let n_arch = paths.iter().filter(|p| ek_core::archive::is_archive(p)).count();
             out.push(
-                menu_item("m-extract-here", if in_archive { "Wypakuj obok archiwum" } else { "Wypakuj tutaj" }, t)
+                menu_item("m-extract-here", if in_archive { ek_core::tr("Wypakuj obok archiwum", "Extract next to the archive") } else { ek_core::tr("Wypakuj tutaj", "Extract here") }, t)
                     .on_click(cx.listener(|ws, _, _, cx| {
                         ws.menu = None;
                         ws.extract_here(None, cx);
@@ -461,8 +467,8 @@ impl Workspace {
             );
             if archives {
                 let label = match paths.iter().find(|p| ek_core::archive::is_archive(p)) {
-                    Some(a) if n_arch == 1 => format!("Wypakuj do „{}\\”", ek_core::archive::stem_name(a)),
-                    _ => "Wypakuj każde do osobnego folderu".into(),
+                    Some(a) if n_arch == 1 => ek_core::trf!("Wypakuj do „{}\\”", "Extract to “{}\\”", ek_core::archive::stem_name(a)),
+                    _ => ek_core::tr("Wypakuj każde do osobnego folderu", "Extract each to its own folder").into(),
                 };
                 out.push(
                     menu_item("m-extract-folder", label, t)
@@ -475,7 +481,7 @@ impl Workspace {
             }
             if let Some(dest) = self.other_pane_dir() {
                 out.push(
-                    menu_item("m-extract-other", "Wypakuj do drugiego panelu", t)
+                    menu_item("m-extract-other", ek_core::tr("Wypakuj do drugiego panelu", "Extract to the other pane"), t)
                         .on_click(cx.listener(move |ws, _, _, cx| {
                             ws.menu = None;
                             ws.extract_to(dest.clone(), None, cx);
@@ -485,7 +491,7 @@ impl Workspace {
             }
             if cfg!(windows) {
                 out.push(
-                    menu_item("m-extract-pick", "Wypakuj do…", t)
+                    menu_item("m-extract-pick", ek_core::tr("Wypakuj do…", "Extract to…"), t)
                         .on_click(cx.listener(|ws, _, _, cx| {
                             ws.menu = None;
                             ws.extract_pick(cx);
@@ -498,7 +504,7 @@ impl Workspace {
         if dirs.len() == 1 && paths.len() == 1 {
             let d = dirs[0].clone();
             out.push(
-                menu_item("m-dupes", "Znajdź duplikaty w folderze", t)
+                menu_item("m-dupes", ek_core::tr("Znajdź duplikaty w folderze", "Find duplicates in folder"), t)
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         ws.menu = None;
                         ws.find_duplicates_in(d.clone(), cx);
@@ -509,7 +515,7 @@ impl Workspace {
         if dirs.len() == 2 && paths.len() == 2 {
             let (a, b) = (dirs[0].clone(), dirs[1].clone());
             out.push(
-                menu_item("m-compare", "Porównaj te foldery", t)
+                menu_item("m-compare", ek_core::tr("Porównaj te foldery", "Compare these folders"), t)
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         ws.menu = None;
                         ws.compare_folders(a.clone(), b.clone(), cx);
@@ -520,7 +526,7 @@ impl Workspace {
         if !in_archive && !paths.is_empty() && !self.in_results() {
             let p = paths.to_vec();
             out.push(
-                menu_item("m-zip", "Spakuj do ZIP", t)
+                menu_item("m-zip", ek_core::tr("Spakuj do ZIP", "Compress to ZIP"), t)
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         ws.menu = None;
                         ws.pack_zip(p.clone(), cx);
@@ -531,7 +537,7 @@ impl Workspace {
         if dirs.len() == 1 && paths.len() == 1 {
             let d = dirs[0].clone();
             out.push(
-                menu_item("m-map", "Mapa rozmiarów", t)
+                menu_item("m-map", ek_core::tr("Mapa rozmiarów", "Size map"), t)
                     .on_click(cx.listener(move |ws, _, _, cx| {
                         ws.menu = None;
                         ws.open_disk_map(d.clone(), cx);
@@ -541,7 +547,7 @@ impl Workspace {
         }
         if matches!(self.active_view().and_then(|v| Virtual::parse(&v.dir)), Some(Virtual::Duplicates(_))) {
             out.push(
-                menu_item("m-spare", "Zaznacz kopie (zostaw po jednej)", t)
+                menu_item("m-spare", ek_core::tr("Zaznacz kopie (zostaw po jednej)", "Select copies (keep one of each)"), t)
                     .on_click(cx.listener(|ws, _, _, cx| {
                         ws.menu = None;
                         ws.select_spare_copies(cx);

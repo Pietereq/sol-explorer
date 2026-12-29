@@ -67,7 +67,7 @@ pub fn start(on_request: impl Fn(Target) + Send + Sync + 'static) -> Result<(), 
     #[cfg(not(windows))]
     {
         let _ = on_request;
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
 }
 
@@ -80,7 +80,7 @@ pub fn fill(hwnd: isize, fill: &Fill) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = (hwnd, fill);
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
 }
 
@@ -113,18 +113,18 @@ mod imp {
     static CALLBACK: OnceLock<Callback> = OnceLock::new();
 
     pub fn start(cb: Callback) -> Result<(), String> {
-        CALLBACK.set(cb).map_err(|_| "okno wyboru: hak już działa".to_string())?;
+        CALLBACK.set(cb).map_err(|_| "file dialog: the hook is already running".to_string())?;
         std::thread::Builder::new()
             .name("ek-dialog-bridge".into())
             .spawn(|| unsafe { run() })
             .map(|_| ())
-            .map_err(|e| format!("okno wyboru: nie można uruchomić wątku: {e}"))
+            .map_err(|e| format!("file dialog: cannot start the thread: {e}"))
     }
 
     unsafe fn run() {
         // 'O' = 0x4F. Registration fails when another program owns the combination.
         if unsafe { RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x4F) }.is_err() {
-            eprintln!("Sol Explorer: skrót {HOTKEY_TEXT} jest zajęty przez inny program");
+            ek_core::log::write(&format!("{HOTKEY_TEXT}: the shortcut is taken by another program"));
             return;
         }
         let mut msg = MSG::default();
@@ -193,9 +193,9 @@ mod imp {
         let dlg = HWND(hwnd as *mut _);
         unsafe {
             if !IsWindow(Some(dlg)).as_bool() {
-                return Err("Okno dialogowe zostało już zamknięte".into());
+                return Err(ek_core::tr("Okno dialogowe zostało już zamknięte", "The dialog has already been closed").into());
             }
-            let edit = name_edit(dlg).ok_or("To nie jest standardowe okno wyboru pliku")?;
+            let edit = name_edit(dlg).ok_or(ek_core::tr("To nie jest standardowe okno wyboru pliku", "This is not a standard file dialog"))?;
             let _ = SetForegroundWindow(dlg);
             match f {
                 Fill::Single(path) => {

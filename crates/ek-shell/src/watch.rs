@@ -60,6 +60,32 @@ pub fn watch(dir: &Path, cancel: CancelToken, on_change: impl Fn() + Send + 'sta
     let _ = spawned;
 }
 
+/// One change reported by [`watch_tree`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TreeChange {
+    /// Created, or renamed to this.
+    New(std::path::PathBuf),
+    /// Written to.
+    Set(std::path::PathBuf),
+    /// Deleted or renamed away.
+    Gone(std::path::PathBuf),
+    /// Too many changes at once, or the watcher ended: whatever is known is unreliable.
+    Lost,
+}
+
+/// Reports every change anywhere below `root` in batches (at least 500 ms apart) from
+/// a background thread, until `on_change` returns false. Windows only; elsewhere one
+/// [`TreeChange::Lost`].
+pub fn watch_tree(root: &Path, mut on_change: impl FnMut(Vec<TreeChange>) -> bool + Send + 'static) {
+    let root = root.to_path_buf();
+    let _ = std::thread::Builder::new().name("ek-watch-tree".into()).spawn(move || {
+        #[cfg(windows)]
+        win::run_tree(&root, &mut on_change);
+        #[cfg(not(windows))]
+        let _ = (root, on_change(vec![TreeChange::Lost]));
+    });
+}
+
 /// Polling fallback (non-Windows): fingerprint of names, sizes and mtimes.
 #[cfg(any(not(windows), test))]
 pub(crate) mod poll {
@@ -123,6 +149,68 @@ mod win {
             unsafe {
                 let _ = CloseHandle(self.0);
             }
+        }
+    }
+
+    /// Names out of a `FILE_NOTIFY_INFORMATION` list of `len` bytes.
+    fn changes(buf: &[u32], len: usize, root: &Path) -> Vec<TreeChange> {
+        use std::os::windows::ffi::OsStringExt;
+        let mut out = Vec::new();
+        let mut at = 0usize; // in u32 units; every record is DWORD-aligned
+        while (at + 3) * 4 <= len {
+            let (next, action, bytes) = (buf[at] as usize, buf[at + 1], buf[at + 2] as usize);
+            let units: Vec<u16> =
+                buf[at + 3..].iter().flat_map(|w| [*w as u16, (*w >> 16) as u16]).take((bytes / 2).min(len / 2)).collect();
+            let p = root.join(std::ffi::OsString::from_wide(&units));
+            // FILE_ACTION_*: 1 added, 2 removed, 3 modified, 4 renamed from, 5 renamed to.
+            out.push(match action {
+                2 | 4 => TreeChange::Gone(p),
+                3 => TreeChange::Set(p),
+                _ => TreeChange::New(p),
+            });
+            if next == 0 {
+                break;
+            }
+            at += next / 4;
+        }
+        out
+    }
+
+    pub(super) fn run_tree(root: &Path, on_change: &mut dyn FnMut(Vec<TreeChange>) -> bool) {
+        let w = wide_kernel(root);
+        let Ok(h) = (unsafe {
+            CreateFileW(
+                PCWSTR(w.as_ptr()),
+                FILE_LIST_DIRECTORY.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                None,
+            )
+        }) else {
+            on_change(vec![TreeChange::Lost]);
+            return;
+        };
+        let dir = Handle(h);
+        let filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
+        // Windows keeps collecting between calls in a buffer of the same size.
+        let mut buf = vec![0u32; 64 * 1024];
+        loop {
+            let mut n = 0u32;
+            let r = unsafe {
+                ReadDirectoryChangesW(dir.0, buf.as_mut_ptr() as *mut _, (buf.len() * 4) as u32, true, filter, Some(&mut n), None, None)
+            };
+            if r.is_err() {
+                on_change(vec![TreeChange::Lost]);
+                return;
+            }
+            // Zero bytes: more happened than fits.
+            let batch = if n == 0 { vec![TreeChange::Lost] } else { changes(&buf, n as usize, root) };
+            if !on_change(batch) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(500));
         }
     }
 
@@ -242,6 +330,27 @@ mod tests {
             }
         }
         assert!((2..=3).contains(&fired), "fired {fired} times in 3 s of non-stop changes");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn tree_watch_names_changes_in_subfolders() {
+        let d = tempfile::tempdir().unwrap();
+        let sub = d.path().join("a").join("b");
+        std::fs::create_dir_all(&sub).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        watch_tree(d.path(), move |b| tx.send(b).is_ok());
+        std::thread::sleep(ms(300));
+        let (one, two) = (sub.join("zażółć.txt"), sub.join("nowa nazwa.txt"));
+        std::fs::write(&one, "x").unwrap();
+        std::fs::rename(&one, &two).unwrap();
+        let mut seen = Vec::new();
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until && !seen.contains(&TreeChange::New(two.clone())) {
+            seen.extend(rx.recv_timeout(ms(500)).unwrap_or_default());
+        }
+        assert!(seen.contains(&TreeChange::New(one.clone())) && seen.contains(&TreeChange::Gone(one)), "{seen:?}");
+        assert!(seen.contains(&TreeChange::New(two)), "{seen:?}");
     }
 
     #[test]

@@ -36,19 +36,19 @@ pub fn known_folders() -> Vec<PathBuf> {
 /// Polish display names for the standard folders; otherwise the folder name.
 pub fn display_name(p: &Path) -> String {
     if p.as_os_str().is_empty() {
-        return "Ten komputer".into();
+        return ek_core::tr("Ten komputer", "This PC").into();
     }
     if let Some(v) = ek_core::virt::Virtual::parse(p) {
         return v.label();
     }
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
     match name.as_deref() {
-        Some("Desktop") => "Pulpit".into(),
-        Some("Documents") => "Dokumenty".into(),
-        Some("Downloads") => "Pobrane".into(),
-        Some("Pictures") => "Obrazy".into(),
-        Some("Music") => "Muzyka".into(),
-        Some("Videos") => "Wideo".into(),
+        Some("Desktop") => ek_core::tr("Pulpit", "Desktop").into(),
+        Some("Documents") => ek_core::tr("Dokumenty", "Documents").into(),
+        Some("Downloads") => ek_core::tr("Pobrane", "Downloads").into(),
+        Some("Pictures") => ek_core::tr("Obrazy", "Pictures").into(),
+        Some("Music") => ek_core::tr("Muzyka", "Music").into(),
+        Some("Videos") => ek_core::tr("Wideo", "Videos").into(),
         Some(n) => n.into(),
         None => p.to_string_lossy().into_owned(), // drive root, e.g. "C:\"
     }

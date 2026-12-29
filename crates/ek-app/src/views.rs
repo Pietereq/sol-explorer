@@ -1,5 +1,6 @@
 //! View levels (Ctrl+scroll zoom like Explorer), wrapped views (list, tiles, icon grids with
 //! thumbnails) and grouping ("Grupuj według") with collapsible headers.
+use crate::a11y::{Accessible, toggled};
 use crate::assets;
 use crate::icons;
 use crate::theme::Tokens;
@@ -274,6 +275,8 @@ impl Workspace {
         let chevron = if collapsed { "chevron-right" } else { "chevron-down" };
         div()
             .id(("group", ix))
+            .says(gpui::Role::Button, format!("{label} ({count})"))
+            .aria_expanded(!collapsed)
             .flex()
             .flex_row()
             .items_center()
@@ -467,8 +470,8 @@ impl Workspace {
                             .flex_col()
                             .flex_none()
                             .w(px(220.))
-                            .when(!date.is_empty(), |d| d.child(small(format!("Data modyfikacji: {date}"))))
-                            .when(!size_text.is_empty(), |d| d.child(small(format!("Rozmiar: {size_text}")))),
+                            .when(!date.is_empty(), |d| d.child(small(ek_core::trf!("Data modyfikacji: {date}", "Date modified: {date}"))))
+                            .when(!size_text.is_empty(), |d| d.child(small(ek_core::trf!("Rozmiar: {size_text}", "Size: {size_text}")))),
                     )
             }
             ViewLevel::Tiles => {
@@ -584,6 +587,8 @@ impl Workspace {
             });
             div()
                 .id(id)
+                .control(gpui::Role::MenuItem, label, t)
+                .aria_expanded(is_open)
                 .relative()
                 .px(t.spacing)
                 .h(t.row_height)
@@ -609,13 +614,15 @@ impl Workspace {
                 .children(sub)
                 .into_any_element()
         };
-        vec![entry("m-view", "Widok", MenuSub::View, cx), entry("m-group", "Grupuj według", MenuSub::Group, cx)]
+        vec![entry("m-view", ek_core::tr("Widok", "View"), MenuSub::View, cx), entry("m-group", ek_core::tr("Grupuj według", "Group by"), MenuSub::Group, cx)]
     }
 }
 
 fn check_item(id: (&'static str, usize), label: &'static str, checked: bool, t: &Tokens) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .control(gpui::Role::MenuItemRadio, label, t)
+        .aria_toggled(toggled(checked))
         .px(t.sp_half())
         .h(t.row_height)
         .flex()

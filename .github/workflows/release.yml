@@ -64,6 +64,22 @@ jobs:
             exit 1
           }
 
+      # Kosz, schowek, menu powłoki i skróty na prawdziwym Windowsie: bez nich nic nie wychodzi.
+      # Dwa pominięte testy otwierają okna, które ktoś musi zamknąć.
+      - name: Testy integracji z Windows
+        if: steps.ver.outputs.skip == 'false'
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test -p ek-shell --color never -- --ignored --skip smoke_open_and_properties --skip smoke_shell_menu 2>&1 | Tee-Object -FilePath smoke.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Get-Content smoke.log | Select-String -Pattern '^test .*FAILED|panicked' -Context 0,3 | Select-Object -First 8 | ForEach-Object { Write-Host "::error::$($_.ToString() -replace "`r?`n", ' | ')" }
+            exit 1
+          }
+
       - name: Budowanie (z adresem aktualizacji)
         if: steps.ver.outputs.skip == 'false'
         shell: pwsh

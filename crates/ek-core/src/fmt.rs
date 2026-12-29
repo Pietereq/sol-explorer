@@ -1,4 +1,4 @@
-//! Human-readable formatting shown in the UI (Polish conventions).
+//! Human-readable formatting shown in the UI (Polish conventions, or English ones).
 use crate::sizes::SizeState;
 
 /// Binary units, 3 significant digits, decimal comma: `1,23 MB`, `12,3 GB`, `512 B`.
@@ -25,18 +25,24 @@ pub fn format_size(bytes: u64) -> String {
     } else if rounded >= 10.0 {
         decimals = decimals.min(1);
     }
-    format!("{:.*} {}", decimals as usize, v, UNITS[u]).replace('.', ",")
+    let text = format!("{:.*} {}", decimals as usize, v, UNITS[u]);
+    if crate::i18n::english() { text } else { text.replace('.', ",") }
+}
+
+/// `strftime` pattern for a file's date and time.
+pub fn date_format() -> &'static str {
+    crate::tr("%d.%m.%Y %H:%M", "%Y-%m-%d %H:%M")
 }
 
 /// Text for the size column of a folder.
 pub fn size_state_text(s: SizeState) -> String {
     match s {
         SizeState::Pending => String::new(),
-        SizeState::Computing { so_far: 0 } => "liczenie…".into(),
+        SizeState::Computing { so_far: 0 } => crate::tr("liczenie…", "calculating…").into(),
         SizeState::Computing { so_far } => format!("{}…", format_size(so_far)),
         SizeState::Done(n) => format_size(n),
         SizeState::Partial(n) => format!("≥ {}", format_size(n)),
-        SizeState::Skipped => "kliknij, by policzyć".into(),
+        SizeState::Skipped => crate::tr("kliknij, by policzyć", "click to calculate").into(),
     }
 }
 

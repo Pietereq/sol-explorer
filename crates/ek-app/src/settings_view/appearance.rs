@@ -1,6 +1,7 @@
 //! Wygląd: the Arke-like top (see `look.rs`), then "Zaawansowane": colors, metrics, density,
 //! font, tint, save-as-theme.
 use super::{SettingsPage, button, choice, heading, input_box, note, row, stepper};
+use crate::a11y::Accessible;
 use crate::assets::icon;
 use crate::text_input::InputEvent;
 use crate::theme::Tokens;
@@ -8,18 +9,18 @@ use ek_core::settings::{self, Colors, Density, Rgba, Settings, Theme};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgba};
 
 /// Every `Colors` field: (key, Polish label).
-pub const COLOR_FIELDS: [(&str, &str); 11] = [
-    ("accent", "Akcent"),
-    ("accent_text", "Tekst na akcencie"),
-    ("bg", "Tło listy"),
-    ("bg_elevated", "Tło okien i menu"),
-    ("sidebar", "Panel boczny"),
-    ("text", "Tekst"),
-    ("text_muted", "Tekst przygaszony"),
-    ("border", "Obramowanie"),
-    ("selection", "Zaznaczenie"),
-    ("hover", "Podświetlenie"),
-    ("danger", "Ostrzeżenie"),
+pub const COLOR_FIELDS: [(&str, (&str, &str)); 11] = [
+    ("accent", ("Akcent", "Accent")),
+    ("accent_text", ("Tekst na akcencie", "Text on accent")),
+    ("bg", ("Tło listy", "List background")),
+    ("bg_elevated", ("Tło okien i menu", "Dialog and menu background")),
+    ("sidebar", ("Panel boczny", "Sidebar")),
+    ("text", ("Tekst", "Text")),
+    ("text_muted", ("Tekst przygaszony", "Muted text")),
+    ("border", ("Obramowanie", "Border")),
+    ("selection", ("Zaznaczenie", "Selection")),
+    ("hover", ("Podświetlenie", "Hover")),
+    ("danger", ("Ostrzeżenie", "Warning")),
 ];
 
 /// Mutable access to a color by its `COLOR_FIELDS` key.
@@ -90,28 +91,28 @@ pub fn user_copy_name(base: &str, existing: &[&str]) -> String {
 pub fn new_theme_name(raw: &str, themes: &[Theme]) -> Result<String, String> {
     let name = raw.trim();
     if name.is_empty() {
-        return Err("Podaj nazwę motywu.".into());
+        return Err(ek_core::tr("Podaj nazwę motywu.", "Enter a theme name.").into());
     }
     if themes.iter().any(|t| same(&t.name, name)) {
-        return Err(format!("Motyw \"{name}\" już istnieje."));
+        return Err(ek_core::trf!("Motyw \"{name}\" już istnieje.", "A theme named \"{name}\" already exists."));
     }
     Ok(name.to_string())
 }
 
 /// (label, min, max, step) of each theme metric stepper, with its getter/setter.
-type Metric = (&'static str, f32, f32, f32, fn(&Theme) -> f32, fn(&mut Theme, f32));
+type Metric = ((&'static str, &'static str), f32, f32, f32, fn(&Theme) -> f32, fn(&mut Theme, f32));
 
 const METRICS: [Metric; 4] = [
-    ("Zaokrąglenie rogów", 0.0, 32.0, 1.0, |t| t.radius, |t, v| t.radius = v),
-    ("Odstępy", 0.0, 32.0, 1.0, |t| t.spacing, |t, v| t.spacing = v),
-    ("Rozmiar czcionki", 8.0, 40.0, 1.0, |t| t.font_size, |t, v| t.font_size = v),
-    ("Wysokość wiersza", 16.0, 80.0, 2.0, |t| t.row_height, |t, v| t.row_height = v),
+    (("Zaokrąglenie rogów", "Corner rounding"), 0.0, 32.0, 1.0, |t| t.radius, |t, v| t.radius = v),
+    (("Odstępy", "Spacing"), 0.0, 32.0, 1.0, |t| t.spacing, |t, v| t.spacing = v),
+    (("Rozmiar czcionki", "Font size"), 8.0, 40.0, 1.0, |t| t.font_size, |t, v| t.font_size = v),
+    (("Wysokość wiersza", "Row height"), 16.0, 80.0, 2.0, |t| t.row_height, |t, v| t.row_height = v),
 ];
 
-const DENSITIES: [(Density, &str); 3] = [
-    (Density::Compact, "Kompaktowa"),
-    (Density::Normal, "Normalna"),
-    (Density::Comfortable, "Wygodna"),
+const DENSITIES: [(Density, (&str, &str)); 3] = [
+    (Density::Compact, ("Kompaktowa", "Compact")),
+    (Density::Normal, ("Normalna", "Normal")),
+    (Density::Comfortable, ("Wygodna", "Comfortable")),
 ];
 
 impl SettingsPage {
@@ -165,7 +166,7 @@ impl SettingsPage {
             let base = settings::base_theme_name(&ws.settings.theme, &ws.settings.appearance, ws.system_dark);
             let mut theme = settings::find_theme(&ws.themes, base).clone();
             theme.name = name.clone();
-            settings::save_theme(&ws.settings_dir, &theme).map_err(|e| format!("Nie udało się zapisać motywu: {e}"))?;
+            settings::save_theme(&ws.settings_dir, &theme).map_err(|e| ek_core::trf!("Nie udało się zapisać motywu: {e}", "Could not save the theme: {e}"))?;
             let dark = theme.is_dark();
             ws.themes.push(theme);
             let s = &mut ws.settings;
@@ -176,7 +177,7 @@ impl SettingsPage {
         });
         match result {
             Ok(name) => {
-                self.theme_msg = Some((format!("Zapisano motyw „{name}” i ustawiono go jako aktywny."), false));
+                self.theme_msg = Some((ek_core::trf!("Zapisano motyw „{name}” i ustawiono go jako aktywny.", "Theme “{name}” saved and made active."), false));
                 self.new_theme_input.update(cx, |i, cx| i.set_text("", None, cx));
                 self.schedule_save(cx);
             }
@@ -204,6 +205,8 @@ impl SettingsPage {
         top.push(
             div()
                 .id("set-advanced")
+                .control(gpui::Role::Button, ek_core::tr("Zaawansowane", "Advanced"), t)
+                .aria_expanded(open)
                 .mt(t.spacing * 2.)
                 .flex()
                 .items_center()
@@ -218,8 +221,8 @@ impl SettingsPage {
                 .hover(|h| h.bg(t.hover))
                 .child(icon(if open { "chevron-down" } else { "chevron-right" }, px(16.), t.text_muted))
                 .child(icon("sliders-horizontal", px(16.), t.accent))
-                .child(div().child("Zaawansowane"))
-                .child(div().flex_1().text_size(t.font_size * 0.88).text_color(t.text_muted).child("Kolory motywu, rozmiary, czcionka, własne motywy"))
+                .child(div().child(ek_core::tr("Zaawansowane", "Advanced")))
+                .child(div().flex_1().text_size(t.font_size * 0.88).text_color(t.text_muted).child(ek_core::tr("Kolory motywu, rozmiary, czcionka, własne motywy", "Theme colors, sizes, font, your own themes")))
                 .on_click(cx.listener(|p, _, _, cx| {
                     p.advanced_open = !p.advanced_open;
                     cx.notify();
@@ -237,20 +240,20 @@ impl SettingsPage {
         let base = settings::base_theme_name(&s.theme, &s.appearance, system_dark);
         let active = settings::find_theme(themes, base).clone();
         let mut out: Vec<AnyElement> = Vec::new();
-        out.push(note(format!("Edytujesz motyw „{}”.", active.name), t));
+        out.push(note(ek_core::trf!("Edytujesz motyw „{}”.", "You are editing the theme “{}”.", settings::theme_label(&active.name)), t));
         if is_bundled(&active.name, &self.bundled) {
-            out.push(note("To motyw wbudowany — pierwsza zmiana utworzy jego kopię „(moja)”, oryginał zostaje bez zmian.", t));
+            out.push(note(ek_core::tr("To motyw wbudowany — pierwsza zmiana utworzy jego kopię „(moja)”, oryginał zostaje bez zmian.", "This is a built-in theme: your first change makes a copy of it named “(mine)” and the original stays as it is."), t));
         }
         if s.appearance.accent.is_some() {
-            out.push(note("Wybrany kolor akcentu zastępuje akcent motywu.", t));
+            out.push(note(ek_core::tr("Wybrany kolor akcentu zastępuje akcent motywu.", "The accent color you chose replaces the theme's accent."), t));
         }
 
-        out.push(heading("Kolory", t));
+        out.push(heading(ek_core::tr("Kolory", "Colors"), t));
         for (i, (key, label)) in COLOR_FIELDS.iter().enumerate() {
             let color = color_get(&active.colors, key).unwrap_or(Rgba(0));
             let err = self.color_errors[i];
             out.push(
-                row(*label, t)
+                row(ek_core::tr(label.0, label.1), t)
                     .child(
                         div()
                             .size(t.row_height * 0.8)
@@ -261,39 +264,40 @@ impl SettingsPage {
                             .bg(rgba(color.0)),
                     )
                     .child(input_box(&self.color_inputs[i], 130., err, t))
-                    .when(err, |d| d.child(div().text_color(t.danger).text_size(t.font_size * 0.9).child("Nieprawidłowy kolor (#rrggbb lub #rrggbbaa)")))
+                    .when(err, |d| d.child(div().text_color(t.danger).text_size(t.font_size * 0.9).child(ek_core::tr("Nieprawidłowy kolor (#rrggbb lub #rrggbbaa)", "Invalid color (#rrggbb or #rrggbbaa)"))))
                     .into_any_element(),
             );
         }
 
-        out.push(heading("Rozmiary i czcionka", t));
+        out.push(heading(ek_core::tr("Rozmiary i czcionka", "Sizes and font"), t));
         for (mi, &(label, lo, hi, d, get, set)) in METRICS.iter().enumerate() {
             let v = get(&active);
             let minus = Box::new(cx.listener(move |p, _, _, cx| p.edit_theme(cx, |t| set(t, step(get(t), -d, lo, hi)))));
             let plus = Box::new(cx.listener(move |p, _, _, cx| p.edit_theme(cx, |t| set(t, step(get(t), d, lo, hi)))));
-            out.push(row(label, t).child(stepper(&format!("set-metric-{mi}"), format!("{v:.0} px"), t, minus, plus)).into_any_element());
+            out.push(row(ek_core::tr(label.0, label.1), t).child(stepper(&format!("set-metric-{mi}"), format!("{v:.0} px"), t, minus, plus)).into_any_element());
         }
         out.push(
-            row("Gęstość listy", t)
-                .children(DENSITIES.iter().map(|&(d, label)| {
+            row(ek_core::tr("Gęstość listy", "List density"), t)
+                .children(DENSITIES.iter().map(|&(d, (pl, en))| {
+                    let label = ek_core::tr(pl, en);
                     choice(SharedString::from(format!("set-density-{label}")), label, s.layout.density == d, t)
                         .on_click(cx.listener(move |p, _, _, cx| p.edit(cx, |s| s.layout.density = d)))
                 }))
                 .into_any_element(),
         );
-        out.push(row("Czcionka", t).child(input_box(&self.font_input, 220., false, t)).into_any_element());
+        out.push(row(ek_core::tr("Czcionka", "Font"), t).child(input_box(&self.font_input, 220., false, t)).into_any_element());
         out.push(
-            row("Odcień tła", t)
+            row(ek_core::tr("Odcień tła", "Background tint"), t)
                 .child(input_box(&self.tint_input, 180., self.tint_error, t))
-                .child(note(if self.tint_error { "Nieprawidłowy kolor" } else { "przezroczystość = siła (np. #5aa2f720)" }, t))
+                .child(note(if self.tint_error { ek_core::tr("Nieprawidłowy kolor", "Invalid color") } else { ek_core::tr("przezroczystość = siła (np. #5aa2f720)", "transparency = strength (e.g. #5aa2f720)") }, t))
                 .into_any_element(),
         );
 
-        out.push(heading("Własny motyw", t));
+        out.push(heading(ek_core::tr("Własny motyw", "Your own theme"), t));
         out.push(
-            row("Zapisz jako nowy motyw", t)
+            row(ek_core::tr("Zapisz jako nowy motyw", "Save as a new theme"), t)
                 .child(input_box(&self.new_theme_input, 220., self.theme_msg.as_ref().is_some_and(|m| m.1), t))
-                .child(button("set-save-theme", "Zapisz", t).on_click(cx.listener(|p, _, _, cx| {
+                .child(button("set-save-theme", ek_core::tr("Zapisz", "Save"), t).on_click(cx.listener(|p, _, _, cx| {
                     let name = p.new_theme_input.read(cx).text().to_string();
                     p.save_as_new_theme(name, cx);
                 })))
@@ -305,8 +309,8 @@ impl SettingsPage {
         out.push(
             div()
                 .pt(t.spacing)
-                .child(button("set-reset-look", "Przywróć domyślne", t).on_click(cx.listener(|p, _, _, cx| p.reset_appearance(cx))))
-                .child(div().pt(t.sp_half()).child(note("Ustawia motyw Noc, domyślny wygląd i normalną gęstość. Twoje motywy zostają na liście.", t)))
+                .child(button("set-reset-look", ek_core::tr("Przywróć domyślne", "Restore defaults"), t).on_click(cx.listener(|p, _, _, cx| p.reset_appearance(cx))))
+                .child(div().pt(t.sp_half()).child(note(ek_core::tr("Ustawia motyw Noc, domyślny wygląd i normalną gęstość. Twoje motywy zostają na liście.", "Sets the Night theme, the default look and normal density. Your themes stay on the list."), t)))
                 .into_any_element(),
         );
         div().flex().flex_col().gap(t.sp_half()).w(px(700.)).children(out).into_any_element()
@@ -321,7 +325,7 @@ mod tests {
     fn color_fields_cover_all_colors_and_are_distinct() {
         let mut c = Colors::default();
         for (i, (key, label)) in COLOR_FIELDS.iter().enumerate() {
-            assert!(!label.is_empty());
+            assert!(!label.0.is_empty());
             *color_mut(&mut c, key).unwrap() = Rgba(i as u32 + 1);
         }
         for (i, (key, _)) in COLOR_FIELDS.iter().enumerate() {

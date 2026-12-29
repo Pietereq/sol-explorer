@@ -232,12 +232,12 @@ mod imp {
             }
             let err = unsafe { GetLastError() };
             if err != ERROR_ACCESS_DENIED {
-                return super::Claim::Standalone(format!("CreateNamedPipeW: błąd {}", err.0));
+                return super::Claim::Standalone(ek_core::trf!("CreateNamedPipeW: błąd {}", "CreateNamedPipeW: error {}", err.0));
             }
             // Another process just became the instance: give it a moment, then send again.
             std::thread::sleep(Duration::from_millis(50 * (attempt + 1)));
         }
-        super::Claim::Standalone("nie udało się połączyć z działającym Eksploratorem".into())
+        super::Claim::Standalone(ek_core::tr("nie udało się połączyć z działającym Eksploratorem", "could not connect to the running Sol Explorer").into())
     }
 
     impl Server {

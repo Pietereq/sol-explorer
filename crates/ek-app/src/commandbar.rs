@@ -1,5 +1,6 @@
 //! Windows 11 style command bar ("Nowy ▾ | ✂ ⧉ 📋 ✎ 🗑 | Sortuj ▾ | Wyświetl ▾ | ⋯"),
 //! an alternative to the icon toolbar (Ustawienia → Układ → Pasek narzędzi).
+use crate::a11y::{Accessible, toggled};
 use crate::assets::icon;
 use crate::theme::{Tokens, tokens};
 use crate::workspace::Workspace;
@@ -41,6 +42,7 @@ pub enum DropAction {
     FindDuplicates,
     ComparePanes,
     Undo,
+    Redo,
     DiskMap,
     Tidy,
     RestoreTabs,
@@ -99,7 +101,7 @@ pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group
     match kind {
         DropdownKind::New => vec![
             item("Folder", Some("folder-plus"), false, DropAction::NewFolder),
-            item("Dokument tekstowy", Some("file-plus"), false, DropAction::NewTextFile),
+            item(ek_core::tr("Dokument tekstowy", "Text document"), Some("file-plus"), false, DropAction::NewTextFile),
         ],
         DropdownKind::Sort => {
             let mut v: Vec<DropItem> = [SortKey::Name, SortKey::Modified, SortKey::Kind, SortKey::Size]
@@ -107,10 +109,10 @@ pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group
                 .map(|k| item(sort_label(k), None, sort.key == k, DropAction::SortBy(k)))
                 .collect();
             v.push(Separator);
-            v.push(item("Rosnąco", None, sort.ascending, DropAction::Ascending(true)));
-            v.push(item("Malejąco", None, !sort.ascending, DropAction::Ascending(false)));
+            v.push(item(ek_core::tr("Rosnąco", "Ascending"), None, sort.ascending, DropAction::Ascending(true)));
+            v.push(item(ek_core::tr("Malejąco", "Descending"), None, !sort.ascending, DropAction::Ascending(false)));
             v.push(Separator);
-            v.push(Header("Grupuj według"));
+            v.push(Header(ek_core::tr("Grupuj według", "Group by")));
             v.extend(GroupBy::ALL.into_iter().map(|g| item(g.label(), None, g == group, DropAction::Group(g))));
             v
         }
@@ -118,48 +120,49 @@ pub fn dropdown_items(kind: DropdownKind, sort: SortSpec, view: ViewLevel, group
             let mut v: Vec<DropItem> =
                 ViewLevel::MENU.into_iter().map(|l| item(l.label(), Some(view_icon(l)), l == view, DropAction::View(l))).collect();
             v.push(Separator);
-            v.push(item("Okienko szczegółów", Some("info"), shown.pane == SidePane::Details, DropAction::Pane(SidePane::Details)));
-            v.push(item("Okienko podglądu", Some("panel-right"), shown.pane == SidePane::Preview, DropAction::Pane(SidePane::Preview)));
-            v.push(item("Dwa panele", Some("columns-2"), shown.dual, DropAction::ToggleDual));
+            v.push(item(ek_core::tr("Okienko szczegółów", "Details pane"), Some("info"), shown.pane == SidePane::Details, DropAction::Pane(SidePane::Details)));
+            v.push(item(ek_core::tr("Okienko podglądu", "Preview pane"), Some("panel-right"), shown.pane == SidePane::Preview, DropAction::Pane(SidePane::Preview)));
+            v.push(item(ek_core::tr("Dwa panele", "Two panes"), Some("columns-2"), shown.dual, DropAction::ToggleDual));
             v.push(Separator);
-            v.push(Header("Pokaż"));
-            v.push(item("Pola wyboru elementów", Some("square-check-big"), shown.checkboxes, DropAction::ToggleCheckboxes));
-            v.push(item("Ukryte elementy", Some("eye"), shown.hidden, DropAction::ToggleHidden));
+            v.push(Header(ek_core::tr("Pokaż", "Show")));
+            v.push(item(ek_core::tr("Pola wyboru elementów", "Item check boxes"), Some("square-check-big"), shown.checkboxes, DropAction::ToggleCheckboxes));
+            v.push(item(ek_core::tr("Ukryte elementy", "Hidden items"), Some("eye"), shown.hidden, DropAction::ToggleHidden));
             v
         }
         DropdownKind::Tab(id) => {
             let mut v = vec![
-                item("Duplikuj kartę", Some("copy"), false, DropAction::DuplicateTab(id)),
-                item("Przenieś do nowego okna", Some("external-link"), false, DropAction::TabToWindow(id)),
+                item(ek_core::tr("Duplikuj kartę", "Duplicate tab"), Some("copy"), false, DropAction::DuplicateTab(id)),
+                item(ek_core::tr("Przenieś do nowego okna", "Move to new window"), Some("external-link"), false, DropAction::TabToWindow(id)),
             ];
             if shown.many_tabs {
                 v.push(Separator);
-                v.push(item("Zamknij kartę", Some("x"), false, DropAction::CloseTab(id)));
-                v.push(item("Zamknij inne karty", None, false, DropAction::CloseOtherTabs(id)));
+                v.push(item(ek_core::tr("Zamknij kartę", "Close tab"), Some("x"), false, DropAction::CloseTab(id)));
+                v.push(item(ek_core::tr("Zamknij inne karty", "Close other tabs"), None, false, DropAction::CloseOtherTabs(id)));
             }
             if shown.has_closed {
                 v.push(Separator);
-                v.push(item("Przywróć zamkniętą kartę", Some("rotate-ccw"), false, DropAction::ReopenTab));
+                v.push(item(ek_core::tr("Przywróć zamkniętą kartę", "Reopen closed tab"), Some("rotate-ccw"), false, DropAction::ReopenTab));
             }
             v
         }
         DropdownKind::More => vec![
-            item("Zaznacz wszystko", Some("square-check-big"), false, DropAction::SelectAll),
-            item("Odwróć zaznaczenie", None, false, DropAction::InvertSelection),
+            item(ek_core::tr("Zaznacz wszystko", "Select all"), Some("square-check-big"), false, DropAction::SelectAll),
+            item(ek_core::tr("Odwróć zaznaczenie", "Invert selection"), None, false, DropAction::InvertSelection),
             Separator,
-            item("Szukaj na wszystkich dyskach", Some("search"), false, DropAction::Search),
-            item("Znajdź duplikaty w tym folderze", Some("files"), false, DropAction::FindDuplicates),
-            item("Porównaj foldery z dwóch paneli", Some("git-compare"), false, DropAction::ComparePanes),
+            item(ek_core::tr("Szukaj na wszystkich dyskach", "Search all drives"), Some("search"), false, DropAction::Search),
+            item(ek_core::tr("Znajdź duplikaty w tym folderze", "Find duplicates in this folder"), Some("files"), false, DropAction::FindDuplicates),
+            item(ek_core::tr("Porównaj foldery z dwóch paneli", "Compare the folders in both panes"), Some("git-compare"), false, DropAction::ComparePanes),
             Separator,
-            item("Cofnij ostatnią operację  (Ctrl+Z)", Some("rotate-ccw"), false, DropAction::Undo),
-            item("Mapa rozmiarów folderu", Some("layout-grid"), false, DropAction::DiskMap),
-            item("Posprzątaj ten folder…", Some("layers"), false, DropAction::Tidy),
-            item("Przywracaj karty po starcie", None, shown.restore_tabs, DropAction::RestoreTabs),
+            item(ek_core::tr("Cofnij ostatnią operację  (Ctrl+Z)", "Undo last operation  (Ctrl+Z)"), Some("rotate-ccw"), false, DropAction::Undo),
+            item(ek_core::tr("Ponów cofniętą operację  (Ctrl+Y)", "Redo undone operation  (Ctrl+Y)"), Some("rotate-cw"), false, DropAction::Redo),
+            item(ek_core::tr("Mapa rozmiarów folderu", "Folder size map"), Some("layout-grid"), false, DropAction::DiskMap),
+            item(ek_core::tr("Posprzątaj ten folder…", "Tidy up this folder…"), Some("layers"), false, DropAction::Tidy),
+            item(ek_core::tr("Przywracaj karty po starcie", "Restore tabs at startup"), None, shown.restore_tabs, DropAction::RestoreTabs),
             Separator,
-            item("Właściwości", None, false, DropAction::Properties),
-            item("Ustawienia", Some("settings"), false, DropAction::Settings),
+            item(ek_core::tr("Właściwości", "Properties"), None, false, DropAction::Properties),
+            item(ek_core::tr("Ustawienia", "Settings"), Some("settings"), false, DropAction::Settings),
             Separator,
-            item("Zakończ Sol Explorer", Some("x"), false, DropAction::Quit),
+            item(ek_core::tr("Zakończ Sol Explorer", "Quit Sol Explorer"), Some("x"), false, DropAction::Quit),
         ],
     }
 }
@@ -234,7 +237,11 @@ impl Workspace {
             DropAction::ComparePanes => self.compare_panes(cx),
             DropAction::Undo => {
                 self.list_focus.focus(window, cx);
-                self.undo_last(window, cx)
+                self.undo_or_redo(false, window, cx)
+            }
+            DropAction::Redo => {
+                self.list_focus.focus(window, cx);
+                self.undo_or_redo(true, window, cx)
             }
             DropAction::DiskMap => {
                 let d = self.current_dir();
@@ -259,6 +266,7 @@ impl Workspace {
     pub(crate) fn cmd_button(&self, id: &'static str, ic: &'static str, label: Option<&'static str>, enabled: bool, dropdown: bool, t: &Tokens) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
+            .control(gpui::Role::Button, label.unwrap_or_else(|| crate::a11y::icon_button_name(id)), t)
             .h(px(32.))
             .px(t.spacing)
             .flex()
@@ -291,7 +299,7 @@ impl Workspace {
             .border_b_1()
             .border_color(t.border)
             .child(
-                self.cmd_button("cb-new", "plus", Some("Nowy"), in_folder, true, &t)
+                self.cmd_button("cb-new", "plus", Some(ek_core::tr("Nowy", "New")), in_folder, true, &t)
                     .on_click(cx.listener(|ws, ev, _, cx| ws.open_dropdown(DropdownKind::New, ev, cx))),
             )
             .child(sep())
@@ -308,11 +316,11 @@ impl Workspace {
             .child(self.cmd_button("cb-delete", "trash-2", None, has_sel, false, &t).on_click(cx.listener(|ws, _, _, cx| ws.delete(false, cx))))
             .child(sep())
             .child(
-                self.cmd_button("cb-sort", "arrow-up-down", Some("Sortuj"), true, true, &t)
+                self.cmd_button("cb-sort", "arrow-up-down", Some(ek_core::tr("Sortuj", "Sort")), true, true, &t)
                     .on_click(cx.listener(|ws, ev, _, cx| ws.open_dropdown(DropdownKind::Sort, ev, cx))),
             )
             .child(
-                self.cmd_button("cb-view", view_icon, Some("Wyświetl"), true, true, &t)
+                self.cmd_button("cb-view", view_icon, Some(ek_core::tr("Wyświetl", "View")), true, true, &t)
                     .on_click(cx.listener(|ws, ev, _, cx| ws.open_dropdown(DropdownKind::View, ev, cx))),
             )
             .child(sep())
@@ -338,6 +346,7 @@ impl Workspace {
         let items = dropdown_items(d.kind, tab.sort, tab.view, tab.group, shown);
         let mut col = div()
             .id("cb-dropdown")
+            .role(gpui::Role::Menu)
             .min_w(px(220.))
             .p(t.sp_half())
             .rounded(t.radius)
@@ -355,6 +364,8 @@ impl Workspace {
                 DropItem::Item { label, icon: ic, checked, action } => col.child(
                     div()
                         .id(SharedString::from(format!("cb-item-{i}")))
+                        .control(gpui::Role::MenuItem, label, &t)
+                        .when(checked, |d| d.aria_toggled(toggled(true)))
                         .h(t.row_height)
                         .px(t.spacing)
                         .flex()
@@ -376,10 +387,10 @@ impl Workspace {
 
 fn sort_label(k: SortKey) -> &'static str {
     match k {
-        SortKey::Name => "Nazwa",
-        SortKey::Size => "Rozmiar",
-        SortKey::Modified => "Data modyfikacji",
-        SortKey::Kind => "Typ",
+        SortKey::Name => ek_core::tr("Nazwa", "Name"),
+        SortKey::Size => ek_core::tr("Rozmiar", "Size"),
+        SortKey::Modified => ek_core::tr("Data modyfikacji", "Date modified"),
+        SortKey::Kind => ek_core::tr("Typ", "Type"),
     }
 }
 

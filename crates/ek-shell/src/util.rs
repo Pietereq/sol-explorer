@@ -40,7 +40,7 @@ pub(crate) fn win_err(e: &windows::core::Error) -> String {
     let m = e.message();
     let m = m.trim();
     if m.is_empty() {
-        format!("błąd 0x{:08X}", e.code().0 as u32)
+        ek_core::trf!("błąd 0x{:08X}", "error 0x{:08X}", e.code().0 as u32)
     } else {
         format!("{m} (0x{:08X})", e.code().0 as u32)
     }
@@ -85,19 +85,19 @@ pub(crate) fn item_array(paths: &[std::path::PathBuf]) -> Result<windows::Win32:
     }
 
     if paths.is_empty() {
-        return Err("Nie zaznaczono żadnych elementów".into());
+        return Err(ek_core::tr("Nie zaznaczono żadnych elementów", "No items are selected").into());
     }
     let mut pidls = Pidls(Vec::with_capacity(paths.len()));
     for p in paths {
         let w = wide_shell(p);
         let pidl = unsafe { ILCreateFromPathW(PCWSTR(w.as_ptr())) };
         if pidl.is_null() {
-            return Err(format!("Nie znaleziono „{}”", p.display()));
+            return Err(ek_core::trf!("Nie znaleziono „{}”", "Not found: “{}”", p.display()));
         }
         pidls.0.push(pidl);
     }
     let raw: Vec<*const ITEMIDLIST> = pidls.0.iter().map(|&p| p as *const ITEMIDLIST).collect();
-    unsafe { SHCreateShellItemArrayFromIDLists(&raw) }.map_err(|e| format!("Nie można przygotować elementów powłoki: {}", win_err(&e)))
+    unsafe { SHCreateShellItemArrayFromIDLists(&raw) }.map_err(|e| ek_core::trf!("Nie można przygotować elementów powłoki: {}", "Cannot prepare the shell items: {}", win_err(&e)))
 }
 
 #[cfg(test)]

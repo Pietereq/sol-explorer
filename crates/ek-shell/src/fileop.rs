@@ -8,10 +8,20 @@ use std::path::Path;
 pub(crate) enum Route {
     Std,
     Shell,
+    /// Staged by `ek_core::jobs::replace`, old items recycled by the shell.
+    Replace { moving: bool },
+    Shortcut,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn route(op: &Op) -> Route {
+    route_with(op, ek_core::jobs::verify_on())
+}
+
+/// `verify`: copies must be compared with the original before they are kept (and
+/// before a moved original is deleted), which only `StdBackend` does.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn route_with(op: &Op, verify: bool) -> Route {
     // Shell namespace APIs do not take `\\?\` paths; std::fs does.
     const LONG: usize = 248;
     let long = |p: &Path| p.as_os_str().len() >= LONG;
@@ -19,13 +29,16 @@ pub(crate) fn route(op: &Op) -> Route {
     match &op.kind {
         OpKind::Rename { .. } | OpKind::NewFolder { .. } | OpKind::RemoveEmptyDirs => Route::Std,
         OpKind::Recycle => Route::Shell,
+        OpKind::Replace { moving } => Route::Replace { moving: *moving },
+        OpKind::Shortcut => Route::Shortcut,
+        OpKind::Copy if verify => Route::Std,
         OpKind::DeletePermanent | OpKind::Copy if any_long => Route::Std,
         OpKind::DeletePermanent | OpKind::Copy => Route::Shell,
         OpKind::Move => match &op.dest {
             None => Route::Std, // StdBackend reports the missing destination
             Some(d) => {
                 let vol = volume_key(d);
-                if any_long || op.sources.iter().all(|s| volume_key(s) == vol) {
+                if verify || any_long || op.sources.iter().all(|s| volume_key(s) == vol) {
                     Route::Std
                 } else {
                     Route::Shell
@@ -84,11 +97,15 @@ impl FileOpBackend for ShellBackend {
     fn run(&self, op: &Op, cancel: &CancelToken, progress: &mut dyn FnMut(u64, &Path)) -> Result<(), String> {
         #[cfg(windows)]
         {
-            if route(op) == Route::Std {
-                return StdBackend.run(op, cancel, progress);
+            match route(op) {
+                Route::Std => StdBackend.run(op, cancel, progress),
+                Route::Shell => {
+                    let total = win::take_estimate(op);
+                    win::run_shell(op, cancel, progress, total)
+                }
+                Route::Shortcut => win::make_shortcuts(op),
+                Route::Replace { moving } => ek_core::jobs::replace(op, moving, cancel, progress, &mut |old| recycle(old, cancel)),
             }
-            let total = win::take_estimate(op);
-            win::run_shell(op, cancel, progress, total)
         }
         #[cfg(not(windows))]
         {
@@ -103,6 +120,7 @@ impl FileOpBackend for ShellBackend {
         #[cfg(windows)]
         {
             let est = match (&op.kind, route(op)) {
+                (OpKind::Replace { .. }, _) | (OpKind::Copy, Route::Std) => return StdBackend.estimate(op, cancel),
                 (OpKind::Copy, _) => StdBackend.estimate(op, cancel),
                 (OpKind::Move, Route::Shell) => StdBackend.estimate(&Op { kind: OpKind::Copy, ..op.clone() }, cancel),
                 _ => None,
@@ -115,6 +133,22 @@ impl FileOpBackend for ShellBackend {
             StdBackend.estimate(op, cancel)
         }
     }
+}
+
+/// Put items into the Recycle Bin and say where each one is now. Several operations
+/// (replace, undo) use this in the middle of their own work.
+pub fn recycle(paths: Vec<std::path::PathBuf>, cancel: &CancelToken) -> (Vec<(std::path::PathBuf, std::path::PathBuf)>, Result<(), String>) {
+    if paths.is_empty() {
+        return (Vec::new(), Ok(()));
+    }
+    let before = ek_core::jobs::take_results();
+    let op = Op { kind: OpKind::Recycle, sources: paths, dest: None };
+    let r = ShellBackend.run(&op, cancel, &mut |_, _| {});
+    let binned = ek_core::jobs::take_results();
+    for (a, b) in before {
+        ek_core::jobs::record_result(&a, &b);
+    }
+    (binned, r)
 }
 
 #[cfg(windows)]
@@ -135,24 +169,62 @@ mod win {
         FOF_SILENT, FOF_WANTNUKEWARNING, SIGDN_FILESYSPATH,
     };
 
-    const CANCELLED: &str = "Anulowano";
 
     thread_local! {
-        static LAST_ESTIMATE: RefCell<Option<(Op, u64)>> = const { RefCell::new(None) };
+        static ESTIMATES: RefCell<Vec<(Op, u64)>> = const { RefCell::new(Vec::new()) };
     }
 
     pub(super) fn remember_estimate(op: &Op, est: Option<u64>) {
-        LAST_ESTIMATE.with(|l| *l.borrow_mut() = est.map(|e| (op.clone(), e)));
+        if let Some(e) = est {
+            ESTIMATES.with(|l| l.borrow_mut().push((op.clone(), e)));
+        }
     }
 
+    /// Estimates are asked for in the order the operations run: older ones are stale.
     pub(super) fn take_estimate(op: &Op) -> Option<u64> {
-        LAST_ESTIMATE.with(|l| l.borrow_mut().take().filter(|(o, _)| o == op).map(|(_, e)| e))
+        ESTIMATES.with(|l| {
+            let mut l = l.borrow_mut();
+            let i = l.iter().position(|(o, _)| o == op)?;
+            let found = l.drain(..=i).next_back().map(|(_, e)| e);
+            found
+        })
+    }
+
+    /// `.lnk` files, made on a thread of their own (COM); results go to this one.
+    pub(super) fn make_shortcuts(op: &Op) -> Result<(), String> {
+        let dest = op.dest.clone().ok_or(ek_core::tr("Brak folderu docelowego", "There is no destination folder"))?;
+        let sources = op.sources.clone();
+        let made = std::thread::spawn(move || {
+            sources
+                .into_iter()
+                .map(|src| {
+                    let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| src.to_string_lossy().replace([':', '\\'], ""));
+                    let lnk = dest.join(ek_core::unique_name(&dest, &ek_core::trf!("{name} — skrót.lnk", "{name} - Shortcut.lnk")));
+                    crate::shortcuts::link_to(&src, &lnk).map(|()| (src, lnk))
+                })
+                .collect::<Vec<_>>()
+        })
+        .join()
+        .map_err(|_| ek_core::tr("Błąd wewnętrzny operacji na plikach", "Internal error in the file operation").to_string())?;
+        let mut first = Ok(());
+        for m in made {
+            match m {
+                Ok((src, lnk)) => ek_core::jobs::record_result(&src, &lnk),
+                Err(e) => {
+                    ek_core::jobs::record_issue(e.clone());
+                    first = first.and(Err(e));
+                }
+            }
+        }
+        first
     }
 
     enum Msg {
         Progress(u64, PathBuf),
         /// (source, where it ended up): for undo.
         Moved(PathBuf, PathBuf),
+        /// An item that could not be dealt with: for the report.
+        Issue(String),
         Done(Result<(), String>),
     }
 
@@ -168,13 +240,14 @@ mod win {
                 let r = sta_perform(&op2, &cancel2, &tx, total);
                 let _ = tx.send(Msg::Done(r));
             })
-            .map_err(|e| format!("Nie można uruchomić operacji na plikach: {e}"))?;
+            .map_err(|e| ek_core::trf!("Nie można uruchomić operacji na plikach: {e}", "Cannot start the file operation: {e}"))?;
         let result = loop {
             match rx.recv() {
                 Ok(Msg::Progress(d, p)) => progress(d, &p),
                 Ok(Msg::Moved(from, to)) => ek_core::jobs::record_result(&from, &to),
+                Ok(Msg::Issue(e)) => ek_core::jobs::record_issue(e),
                 Ok(Msg::Done(r)) => break r,
-                Err(_) => break Err("Błąd wewnętrzny operacji na plikach".into()),
+                Err(_) => break Err(ek_core::tr("Błąd wewnętrzny operacji na plikach", "Internal error in the file operation").into()),
             }
         };
         let _ = handle.join();
@@ -194,7 +267,7 @@ mod win {
     fn sta_perform(op: &Op, cancel: &CancelToken, tx: &Sender<Msg>, total: Option<u64>) -> Result<(), String> {
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
         if hr.is_err() {
-            return Err(format!("Nie można zainicjować COM: {}", win_err(&hr.into())));
+            return Err(ek_core::trf!("Nie można zainicjować COM: {}", "Cannot initialize COM: {}", win_err(&hr.into())));
         }
         struct Uninit;
         impl Drop for Uninit {
@@ -249,11 +322,10 @@ mod win {
         }
         fn finished(&self, item: &Ref<IShellItem>, hr: HRESULT) -> windows::core::Result<()> {
             if hr.is_err() && !self.cancel.is_cancelled() {
-                let mut first = lock(&self.first_error);
-                if first.is_none() {
-                    let what = item.as_ref().and_then(item_path).map(|p| format!(" „{}”", p.display())).unwrap_or_default();
-                    *first = Some(format!("{}{what}: {}", self.failed_verb, win_err(&hr.into())));
-                }
+                let what = item.as_ref().and_then(item_path).map(|p| format!(" „{}”", p.display())).unwrap_or_default();
+                let text = format!("{}{what}: {}", self.failed_verb, win_err(&hr.into()));
+                let _ = lock(&self.tx).send(Msg::Issue(text.clone()));
+                lock(&self.first_error).get_or_insert(text);
             }
             self.check()
         }
@@ -333,14 +405,14 @@ mod win {
 
     fn perform(op: &Op, cancel: &CancelToken, tx: &Sender<Msg>, total: Option<u64>) -> Result<(), String> {
         let failed_verb = match op.kind {
-            OpKind::Copy => "Nie można skopiować",
-            OpKind::Move => "Nie można przenieść",
-            OpKind::Recycle => "Nie można przenieść do Kosza",
-            OpKind::DeletePermanent => "Nie można usunąć",
-            _ => return Err("Błąd wewnętrzny: nieobsługiwana operacja powłoki".into()),
+            OpKind::Copy => ek_core::tr("Nie można skopiować", "Cannot copy"),
+            OpKind::Move => ek_core::tr("Nie można przenieść", "Cannot move"),
+            OpKind::Recycle => ek_core::tr("Nie można przenieść do Kosza", "Cannot move to the Recycle Bin"),
+            OpKind::DeletePermanent => ek_core::tr("Nie można usunąć", "Cannot delete"),
+            _ => return Err(ek_core::tr("Błąd wewnętrzny: nieobsługiwana operacja powłoki", "Internal error: unsupported shell operation").into()),
         };
         let fo: IFileOperation = unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL) }
-            .map_err(|e| format!("Nie można uruchomić mechanizmu operacji Windows: {}", win_err(&e)))?;
+            .map_err(|e| ek_core::trf!("Nie można uruchomić mechanizmu operacji Windows: {}", "Cannot start the Windows file operation engine: {}", win_err(&e)))?;
         // The app asks for confirmation itself; Windows UI stays hidden.
         let mut flags = FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_SILENT | FOF_NOERRORUI | FOFX_NOMINIMIZEBOX;
         match op.kind {
@@ -370,10 +442,10 @@ mod win {
             let items = item_array(&op.sources)?;
             let r = match op.kind {
                 OpKind::Copy | OpKind::Move => {
-                    let dest = op.dest.as_deref().ok_or("Brak folderu docelowego")?;
+                    let dest = op.dest.as_deref().ok_or(ek_core::tr("Brak folderu docelowego", "There is no destination folder"))?;
                     let dw = wide_shell(dest);
                     let di: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(dw.as_ptr()), None) }
-                        .map_err(|e| format!("Nie znaleziono folderu docelowego „{}”: {}", dest.display(), win_err(&e)))?;
+                        .map_err(|e| ek_core::trf!("Nie znaleziono folderu docelowego „{}”: {}", "The destination folder “{}” was not found: {}", dest.display(), win_err(&e)))?;
                     if op.kind == OpKind::Copy {
                         unsafe { fo.CopyItems(&items, &di) }
                     } else {
@@ -392,7 +464,7 @@ mod win {
         let _ = unsafe { fo.Unadvise(cookie) };
 
         if cancel.is_cancelled() {
-            return Err(CANCELLED.into());
+            return Err(ek_core::tr("Anulowano", "Cancelled").into());
         }
         let first = lock(&state.first_error).take();
         performed.map_err(|e| first.clone().unwrap_or(e))?;
@@ -400,7 +472,7 @@ mod win {
             return Err(e);
         }
         if aborted {
-            return Err(format!("{failed_verb}: operacja została przerwana"));
+            return Err(ek_core::trf!("{failed_verb}: operacja została przerwana", "{failed_verb}: the operation was interrupted"));
         }
         let rest = lock(&state.scaler).finish();
         if rest > 0 {
@@ -417,6 +489,54 @@ mod tests {
 
     fn op(kind: OpKind, src: &[&str], dest: Option<&str>) -> Op {
         Op { kind, sources: src.iter().map(PathBuf::from).collect(), dest: dest.map(PathBuf::from) }
+    }
+
+    #[test]
+    fn checked_copies_and_moves_use_the_backend_that_checks() {
+        let copy = op(OpKind::Copy, &[r"C:\a"], Some(r"D:\d"));
+        let mv = op(OpKind::Move, &[r"C:\a"], Some(r"D:\d"));
+        assert_eq!((route_with(&copy, true), route_with(&mv, true)), (Route::Std, Route::Std));
+        assert_eq!((route_with(&copy, false), route_with(&mv, false)), (Route::Shell, Route::Shell));
+        assert_eq!(route_with(&op(OpKind::Recycle, &[r"C:\a"], None), true), Route::Shell);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_shortcut_is_made_beside_not_instead() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("raport.txt");
+        std::fs::write(&src, "x").unwrap();
+        let o = Op { kind: OpKind::Shortcut, sources: vec![src.clone()], dest: Some(d.path().to_path_buf()) };
+        for _ in 0..2 {
+            ShellBackend.run(&o, &CancelToken::new(), &mut |_, _| {}).unwrap();
+        }
+        let steps = ek_core::jobs::take_steps(&o.kind);
+        assert_eq!(steps.len(), 2, "undo removes the shortcuts");
+        assert!(src.exists() && d.path().join("raport.txt — skrót.lnk").exists());
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 3);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "uses the real shell (IFileOperation, Recycle Bin)"]
+    fn smoke_replace_and_undo() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dst) = (d.path().join("nowe"), d.path().join("stare"));
+        for (p, text) in [(&src, "nowa treść"), (&dst, "stara treść")] {
+            std::fs::create_dir(p).unwrap();
+            std::fs::write(p.join("ż.txt"), text).unwrap();
+        }
+        let o = Op { kind: OpKind::Replace { moving: false }, sources: vec![src.join("ż.txt")], dest: Some(dst.clone()) };
+        ShellBackend.run(&o, &CancelToken::new(), &mut |_, _| {}).unwrap();
+        assert_eq!(std::fs::read_to_string(dst.join("ż.txt")).unwrap(), "nowa treść");
+        let steps = ek_core::jobs::take_steps(&o.kind);
+        let done = ek_core::undo::run(&steps, &mut |p| recycle(p, &CancelToken::new()));
+        assert!(done.errors.is_empty(), "{:?}", done.errors);
+        assert_eq!(std::fs::read_to_string(dst.join("ż.txt")).unwrap(), "stara treść");
+        let redone = ek_core::undo::run(&done.inverse, &mut |p| recycle(p, &CancelToken::new()));
+        assert!(redone.errors.is_empty(), "{:?}", redone.errors);
+        assert_eq!(std::fs::read_to_string(dst.join("ż.txt")).unwrap(), "nowa treść");
+        assert_eq!(std::fs::read_dir(&dst).unwrap().count(), 1);
     }
 
     #[test]
@@ -515,7 +635,7 @@ mod tests {
     #[cfg(windows)]
     #[ignore = "uses the real shell (IFileOperation, Recycle Bin)"]
     fn smoke_undo_through_the_recycle_bin() {
-        use ek_core::undo::{run, steps_for};
+        use ek_core::undo::{run, Outcome};
         let d = tempfile::tempdir().unwrap();
         // The folder is spelled differently from the disk, as typed paths and short names are.
         let typed = PathBuf::from(d.path().to_string_lossy().to_uppercase());
@@ -525,16 +645,15 @@ mod tests {
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join("w środku.txt"), "x").unwrap();
         let go = |op: Op| {
-            ek_core::jobs::take_results();
             ShellBackend.run(&op, &CancelToken::new(), &mut |_, _| {}).unwrap();
-            steps_for(&op.kind, &ek_core::jobs::take_results())
+            ek_core::jobs::take_steps(&op.kind)
         };
-        let mut no_recycle = |_| -> Result<(), String> { panic!("nothing to recycle") };
+        let mut no_recycle = |_| panic!("nothing to recycle");
 
         let deleted = go(Op { kind: OpKind::Recycle, sources: vec![file.clone(), folder.clone()], dest: None });
         assert_eq!(deleted.len(), 2, "{deleted:?}");
         assert!(!file.exists() && !folder.exists());
-        let (moved, errors) = run(&deleted, &mut no_recycle);
+        let Outcome { moved, errors, .. } = run(&deleted, &mut no_recycle);
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(moved.len(), 2);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "treść");
@@ -546,9 +665,7 @@ mod tests {
         std::fs::write(out.join("zażółć.txt"), "stare").unwrap();
         let copied = go(Op { kind: OpKind::Copy, sources: vec![file.clone()], dest: Some(out.clone()) });
         assert_eq!(copied.len(), 1, "{copied:?}");
-        let (_, errors) = run(&copied, &mut |paths| {
-            ShellBackend.run(&Op { kind: OpKind::Recycle, sources: paths, dest: None }, &CancelToken::new(), &mut |_, _| {})
-        });
+        let errors = run(&copied, &mut |paths| recycle(paths, &CancelToken::new())).errors;
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
         assert_eq!(std::fs::read_to_string(out.join("zażółć.txt")).unwrap(), "stare");

@@ -37,7 +37,9 @@ use std::path::Path;
 /// Our verb under `Directory\shell` / `Drive\shell`.
 pub const VERB: &str = "openineksplorator";
 /// Its label in the context menu.
-pub const VERB_LABEL: &str = "Otwórz w Sol Explorer";
+pub fn verb_label() -> &'static str {
+    ek_core::tr("Otwórz w Sol Explorer", "Open in Sol Explorer")
+}
 /// Where the previous values are kept (relative to HKCU).
 pub const BACKUP_KEY: &str = r"Software\Eksplorator\Backup";
 const APP_KEY: &str = r"Software\Eksplorator";
@@ -157,7 +159,7 @@ pub fn plan_folders(enable: bool, exe: &Path, reg: &dyn RegRead) -> Vec<RegOp> {
                 ops.push(set(BACKUP_KEY, &bname, &encode_backup(prior)));
             }
             ops.push(set(shell, "", VERB));
-            ops.push(set(&verb_key, "", VERB_LABEL));
+            ops.push(set(&verb_key, "", verb_label()));
             ops.push(set(&format!(r"{verb_key}\command"), "", &folder_command(exe)));
         } else {
             ops.push(RegOp::DeleteTree { key: verb_key });
@@ -269,7 +271,7 @@ pub fn set_open_folders(enable: bool, exe: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = (enable, exe);
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
 }
 
@@ -309,7 +311,7 @@ pub fn set_win_e(enable: bool, exe: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = (enable, exe);
-        Err(crate::UNSUPPORTED.into())
+        Err(crate::unsupported().into())
     }
 }
 
@@ -329,7 +331,7 @@ mod win {
     }
 
     fn err(what: &str, key: &str, e: WIN32_ERROR) -> String {
-        format!("Rejestr: nie można {what} HKCU\\{key}: {}", crate::util::win_err(&windows::core::Error::from(e.to_hresult())))
+        ek_core::trf!("Rejestr: nie można {what} HKCU\\{key}: {}", "Registry: cannot {what} HKCU\\{key}: {}", crate::util::win_err(&windows::core::Error::from(e.to_hresult())))
     }
 
     struct Key(HKEY);
@@ -391,14 +393,14 @@ mod win {
             RegCreateKeyExW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut h, None)
         };
         if r.is_err() {
-            return Err(err("utworzyć klucza", key, r));
+            return Err(err(ek_core::tr("utworzyć klucza", "create the key"), key, r));
         }
         let h = Key(h);
         let n = w(name);
         let data: Vec<u8> = w(value).iter().flat_map(|u| u.to_le_bytes()).collect();
         let r = unsafe { RegSetValueExW(h.0, PCWSTR(n.as_ptr()), None, REG_SZ, Some(data.as_slice())) };
         if r.is_err() {
-            return Err(err("zapisać wartości w", key, r));
+            return Err(err(ek_core::tr("zapisać wartości w", "write a value in"), key, r));
         }
         Ok(())
     }
@@ -420,7 +422,7 @@ mod win {
             return Ok(());
         }
         let k = w(key);
-        not_found_ok(unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr())) }, "usunąć klucza", key)
+        not_found_ok(unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr())) }, ek_core::tr("usunąć klucza", "delete the key"), key)
     }
 
     /// Executes `ops` in order (stops at the first error), then tells the shell that
@@ -432,12 +434,12 @@ mod win {
                 RegOp::Set { key, name, value } => set(key, name, value),
                 RegOp::DeleteValue { key, name } => {
                     let (k, n) = (w(key), w(name));
-                    not_found_ok(unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), PCWSTR(n.as_ptr())) }, "usunąć wartości z", key)
+                    not_found_ok(unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), PCWSTR(n.as_ptr())) }, ek_core::tr("usunąć wartości z", "delete a value from"), key)
                 }
                 RegOp::DeleteTree { key } => {
                     let k = w(key);
                     // With a subkey name RegDeleteTreeW removes that key itself too.
-                    not_found_ok(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr())) }, "usunąć klucza", key)
+                    not_found_ok(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr())) }, ek_core::tr("usunąć klucza", "delete the key"), key)
                 }
                 RegOp::DeleteKeyIfEmpty { key } => delete_if_empty(key),
             };

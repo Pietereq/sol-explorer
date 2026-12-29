@@ -3,6 +3,7 @@
 //! Every rendered item carries a tiny probe that records its window bounds
 //! while the frame is laid out; the drag tests its rectangle against those.
 
+use crate::a11y::{Accessible, toggled};
 use crate::assets::icon;
 use crate::theme::Tokens;
 use crate::workspace::Workspace;
@@ -243,6 +244,8 @@ impl Workspace {
         let all = self.tabs.active_tab().selection.all_selected(n);
         checkbox_box(all, t)
             .id("cb-all")
+            .control(gpui::Role::CheckBox, ek_core::tr("Zaznacz wszystko", "Select all"), t)
+            .aria_toggled(toggled(all))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |ws, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
