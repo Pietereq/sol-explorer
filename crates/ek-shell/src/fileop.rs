@@ -287,7 +287,8 @@ mod win {
         current: Mutex<PathBuf>,
         first_error: Mutex<Option<String>>,
         failed_verb: &'static str,
-        sources: std::collections::HashSet<PathBuf>,
+        /// Every spelling of a requested item, with the one the caller used.
+        sources: std::collections::HashMap<PathBuf, PathBuf>,
     }
 
     impl SinkState {
@@ -304,7 +305,7 @@ mod win {
             if hr.is_err() {
                 return;
             }
-            let from = item.as_ref().and_then(item_path).filter(|p| self.sources.contains(p));
+            let from = item.as_ref().and_then(item_path).and_then(|p| self.sources.get(&p).cloned());
             if let (Some(from), Some(to)) = (from, new.as_ref().and_then(item_path)) {
                 let _ = lock(&self.tx).send(Msg::Moved(from, to));
             }
@@ -433,7 +434,7 @@ mod win {
             first_error: Mutex::new(None),
             failed_verb,
             // As the shell spells them: typed case and short (8.3) names differ.
-            sources: op.sources.iter().flat_map(|p| [Some(p.clone()), shell_spelling(p)]).flatten().collect(),
+            sources: op.sources.iter().flat_map(|p| [Some(p.clone()), shell_spelling(p)].into_iter().flatten().map(move |s| (s, p.clone()))).collect(),
         });
         let sink: IFileOperationProgressSink = Sink(state.clone()).into();
         let cookie = unsafe { fo.Advise(&sink) }.map_err(|e| format!("{failed_verb}: {}", win_err(&e)))?;
@@ -537,6 +538,25 @@ mod tests {
         assert!(redone.errors.is_empty(), "{:?}", redone.errors);
         assert_eq!(std::fs::read_to_string(dst.join("ż.txt")).unwrap(), "nowa treść");
         assert_eq!(std::fs::read_dir(&dst).unwrap().count(), 1);
+    }
+
+    /// Undo of a replace looks its item up by the path it asked for. The shell answers
+    /// with its own spelling: `C:\\Users\\RUNNER~1` becomes `C:\\Users\\runneradmin`.
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "uses the real shell (IFileOperation, Recycle Bin)"]
+    fn smoke_recycle_answers_with_the_paths_it_was_given() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("folder");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("plik.txt"), "x").unwrap();
+        let given = d.path().join("FOLDER").join("PLIK.txt");
+        let (binned, r) = recycle(vec![given.clone()], &CancelToken::new());
+        r.unwrap();
+        assert_eq!(binned.len(), 1);
+        assert_eq!(binned[0].0, given);
+        // Leave the user's Recycle Bin as it was.
+        ek_core::undo::run(&[ek_core::undo::Step::Move { now: binned[0].1.clone(), before: given }], &mut |_| (vec![], Ok(())));
     }
 
     #[test]
